@@ -171,6 +171,7 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 - **Trash**: deleting moves a document (and all versions) to Trash; the employee no longer sees it. Restore it any time or **Delete forever** to free storage.
 - **Remove someone's access**: Employees tab → **Disable**. Their past files stay on your dashboard.
 - **Add another admin**: Employees tab → **Make admin**.
+- **Upload your own files as admin**: the **My files** tab works exactly like the employee upload page.
 
 ## 6. Files in this project
 

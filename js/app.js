@@ -502,6 +502,7 @@ const monthKeyOf = (dateStr) => (dateStr || "").slice(0, 7);
 const monthLabel = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1]} ${y}`; };
 const monthShort = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1].slice(0, 3)} ${y}`; };
 const money = (n) => (n == null || n === "" ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: CURRENCY }).format(+n));
+const myDocs = () => state.docs.filter((d) => d.owner_id === state.profile?.id && !d.deleted_at);
 const allCategories = () => [...new Set([...CATEGORIES, ...state.docs.map((d) => d.category).filter(Boolean)])];
 const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 12}">${esc(c || "Other")}</span>`;
 const categoryOptions = (selected) => allCategories().map((c) => `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
@@ -652,7 +653,7 @@ function renderEmployee() {
 
 function renderEmployeeTabs() {
   const tab = (k, l, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${l} <span class="count">${n}</span></button>`;
-  $("#emp-tabs").innerHTML = tab("files", "My files", state.docs.length) + tab("logbook", "Agency logbook", state.logbook.length) + tab("directory", "Directory", state.contacts.length);
+  $("#emp-tabs").innerHTML = tab("files", "My files", myDocs().length) + tab("logbook", "Agency logbook", state.logbook.length) + tab("directory", "Directory", state.contacts.length);
 }
 
 function renderEmployeeTab() {
@@ -660,6 +661,10 @@ function renderEmployeeTab() {
   const body = $("#emp-body");
   if (state.empTab === "logbook") return renderLogbookPanel(body);
   if (state.empTab === "directory") return renderDirectoryPanel(body);
+  renderMyFilesPanel(body);
+}
+
+function renderMyFilesPanel(body) {
   body.innerHTML = `<div class="stack">
     <section class="card">
       <div class="card-head"><h2>Upload files</h2><span class="small muted">Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT, PNG, JPG · up to 50 MB each</span></div>
@@ -710,7 +715,7 @@ function addToQueue(files, targetDocId = "") {
     // Suggest "new version" when a document with the same name already exists for that month.
     let target = targetDocId;
     if (!target) {
-      const match = state.docs.find((d) => d.title.toLowerCase() === baseName(f.name).toLowerCase() && monthKeyOf(d.period_month) === month);
+      const match = myDocs().find((d) => d.title.toLowerCase() === baseName(f.name).toLowerCase() && monthKeyOf(d.period_month) === month);
       if (match) target = match.id;
     }
     state.queue.push({ id: uuid(), file: f, ext, target: target || "new", title: baseName(f.name).slice(0, 200), month, category: state.lastCategory || CATEGORIES[0], note: "", status: error ? "error" : "ready", error });
@@ -722,7 +727,7 @@ function renderQueue() {
   const q = $("#queue");
   if (!q) return;
   if (!state.queue.length) { q.innerHTML = ""; return; }
-  const docOptions = [...state.docs].sort((a, b) => (b.period_month || "").localeCompare(a.period_month || ""))
+  const docOptions = [...myDocs()].sort((a, b) => (b.period_month || "").localeCompare(a.period_month || ""))
     .map((d) => `<option value="${d.id}">New version of “${esc(d.title)}” · ${esc(monthShort(monthKeyOf(d.period_month)))} · ${esc(d.category)} (now v${d.latest_version})</option>`).join("");
   const ready = state.queue.filter((x) => x.status === "ready").length;
   const busy = state.queue.some((x) => x.status === "uploading");
@@ -754,7 +759,7 @@ function renderQueue() {
   q.querySelectorAll(".q-item").forEach((row) => {
     const it = state.queue.find((x) => x.id === row.dataset.q);
     const sel = row.querySelector('[data-q-field="target"]');
-    if (sel) sel.value = state.docs.some((d) => d.id === it.target) ? it.target : "new";
+    if (sel) sel.value = myDocs().some((d) => d.id === it.target) ? it.target : "new";
     row.querySelectorAll("[data-q-field]").forEach((inp) => {
       const handler = () => {
         it[inp.dataset.qField] = inp.value;
@@ -780,7 +785,7 @@ async function uploadQueue() {
   for (const it of items) {
     try {
       let docId = it.target;
-      if (docId === "new" || !state.docs.some((d) => d.id === docId)) {
+      if (docId === "new" || !myDocs().some((d) => d.id === docId)) {
         const title = (it.title || baseName(it.file.name)).trim().slice(0, 200) || it.file.name;
         const { data, error } = await sb.from("documents").insert({ owner_id: uid, title, period_month: `${it.month}-01`, category: it.category || "Other" }).select().single();
         if (error) throw error;
@@ -811,19 +816,19 @@ async function uploadQueue() {
   }
   if (ok) toast(`${ok} file${ok === 1 ? "" : "s"} uploaded`, "success");
   await loadData();
-  updateEmployee();
+  refreshView();
   setTimeout(() => { state.queue = state.queue.filter((x) => x.status !== "done"); renderQueue(); }, 2500);
 }
 
 function updateEmployeeFiles() {
   const t = $("#my-table");
   if (!t) return;
-  let docs = [...state.docs];
+  let docs = [...myDocs()];
   if (state.myMonth) docs = docs.filter((d) => monthKeyOf(d.period_month) === state.myMonth);
   docs = sortDocs(docs);
   $("#my-count").textContent = `${docs.length} document${docs.length === 1 ? "" : "s"}${state.myMonth ? ` in ${monthLabel(state.myMonth)}` : ""}`;
   if (!docs.length) {
-    t.innerHTML = `<div class="empty">${icon("file")}<div>${state.docs.length ? "Nothing uploaded for this month yet." : "You haven't uploaded anything yet."}</div></div>`;
+    t.innerHTML = `<div class="empty">${icon("file")}<div>${myDocs().length ? "Nothing uploaded for this month yet." : "You haven't uploaded anything yet."}</div></div>`;
   } else {
     t.innerHTML = docTableHtml(docs, { admin: false });
     bindSortHeaders(t, updateEmployeeFiles);
@@ -842,8 +847,17 @@ function renderAdmin() {
     <div class="stats" id="stats"></div>
     <nav class="tabs" id="tabs"></nav>
     <div id="tab-body"></div>
+    <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
   </main>`;
   bindTopbar();
+  const pickerV = $("#picker-version");
+  pickerV.addEventListener("change", () => {
+    const docId = pickerV.dataset.doc;
+    const files = [...pickerV.files];
+    pickerV.value = "";
+    if (state.tab !== "mine") { state.tab = "mine"; renderAdminTab(); }
+    addToQueue(files, docId);
+  });
   $("#stats").addEventListener("click", (e) => {
     if (!e.target.closest("[data-goto-receivables]")) return;
     Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" });
@@ -863,6 +877,7 @@ function updateAdmin() {
   else if (state.tab === "all") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
   else if (state.tab === "logbook") updateLogbook();
   else if (state.tab === "directory") updateDirectory();
+  else if (state.tab === "mine") updateEmployeeFiles();
   else if (state.tab === "employees") renderEmployeesPanel();
   else if (state.tab === "trash") renderTrashPanel();
 }
@@ -889,7 +904,7 @@ function renderTabs() {
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
   const tab = (key, label, count, alert = false) => `<button class="tab ${state.tab === key ? "active" : ""}" data-tab="${key}">${label}${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
-  $("#tabs").innerHTML = tab("months", "Months", null) + tab("all", "All files", active) + tab("logbook", "Agency logbook", state.logbook.length)
+  $("#tabs").innerHTML = tab("months", "Months", null) + tab("all", "All files", active) + tab("mine", "My files", myDocs().length) + tab("logbook", "Agency logbook", state.logbook.length)
     + tab("directory", "Directory", state.contacts.length) + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
 }
 
@@ -900,6 +915,7 @@ function renderAdminTab() {
   if (state.tab === "months") return renderMonthsPanel(body);
   if (state.tab === "logbook") return renderLogbookPanel(body);
   if (state.tab === "directory") return renderDirectoryPanel(body);
+  if (state.tab === "mine") return renderMyFilesPanel(body);
   if (state.tab === "all") {
     const f = state.filters;
     body.innerHTML = `<section class="card">
