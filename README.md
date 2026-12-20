@@ -158,10 +158,12 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 
 ## 5. Everyday use
 
-- **Months view (admin home):** pick the year with the arrows, click a month (January–December) to open its folders (Computations, Deliveries, Schools, Collections, Procurements, Bids, Other), then click a folder to see its files. Each month also links to that month's logbook.
+- **Months view (admin home):** pick the year with the arrows, click a month (January–December) to open its folders (Documents, Computations, Quotations, Purchase Orders, Deliveries, Invoices & Billing, Collections, Procurements, Bids, Schools, Contracts & Permits, Receipts & Expenses, Other), then click a folder to see its files. Each month also links to that month's logbook.
 - **Choosing month and folder:** employees pick both when they upload. If something is filed in the wrong place, click the folder icon on its row to move it.
 - **Changing the folder list:** edit `CATEGORIES` in `js/config.js` (rename, reorder or add folders) and commit the change on GitHub. The site updates in a minute or two.
-- **Agency logbook:** a tab for typed entries rather than files. Each entry has date, type (Collection, Procurement, Bid, Delivery, Other), agency, school, city, contact number, reference/PO/OR number, description, amount, bid price, status and notes. Filter by month, type, status or person, see monthly totals, and export to CSV for Excel. Employees see and edit their own entries; the administrator sees all entries and is the only one who can delete them.
+- **Agency logbook:** a tab for typed entries rather than files. Types: Collection, Procurement, Bid, Quotation, Purchase Order, Delivery, Invoice, Expense, Other. Each entry has date, agency/customer, school, supplier, city, contact number, reference/PO/OR/invoice number, description, amount, amount paid, due date, bid price, status (Open, Pending, Awarded, Lost, Delivered, Billed, Paid, Completed, Cancelled) and notes. Employees see and edit their own entries; the administrator sees all entries and is the only one who can delete them.
+- **Money tracking:** the logbook works out the unpaid balance (amount minus paid) for purchase orders, deliveries and invoices (money customers owe you) and for procurements and expenses (money you owe suppliers). The quick buttons show **Unpaid by customers**, **Owed to suppliers** and **Due in 14 days / overdue**; overdue rows are shaded red. The check-mark button marks an entry fully paid, and the plus button copies an entry (handy for repeat orders). The top cards show collections, spending, net, unpaid totals and your bid win rate (Awarded vs Lost).
+- **Directory:** a shared list of agencies, schools, suppliers and customers with contact person, phone, email, city, address, TIN and notes (payment terms, delivery instructions). The logbook suggests these names as you type and fills in the city and phone. Each contact shows how many logbook entries mention it and its unpaid balance; click the count to open those entries. Everyone approved can add and edit contacts; only the administrator can delete them.
 
 - **Status**: change the dropdown in each row (Submitted, Reviewed, Approved, Needs changes). "Needs changes" asks for a note that the employee sees on their page. A new upload sets the status back to Submitted.
 - **Organize**: sort by any column, click **By employee** to group rows per employee, filter by employee, type, status and date range.
@@ -178,7 +180,7 @@ css/styles.css                     look and layout
 js/config.js                       your Supabase URL + public key (edit this)
 js/app.js                          all app logic: sign-in, uploads, dashboard, live updates
 supabase/schema.sql                database tables, security rules, storage bucket, realtime (full setup)
-supabase/002_months_and_logbook.sql  update for months, folders and the logbook (only needed if you ran an older schema.sql)
+supabase/002_months_and_logbook.sql  update for months, folders, the logbook and the directory (only needed if you ran an older schema.sql)
 privacy.html                       privacy policy shown on the Google sign-in screen
 .github/workflows/keep-supabase-awake.yml   keeps the free project from pausing
 ```

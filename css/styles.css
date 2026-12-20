@@ -315,6 +315,10 @@ table.sheet tbody th { position: sticky; left: 0; background: #f6f8fa; color: va
 .cat-5 { color: #be185d; } .cat-chip.cat-5 { background: #fde8f1; }
 .cat-6 { color: #475569; } .cat-chip.cat-6 { background: #eef2f6; }
 .cat-7 { color: #a16207; } .cat-chip.cat-7 { background: #fdf6d8; }
+.cat-8 { color: #0369a1; } .cat-chip.cat-8 { background: #e0f2fe; }
+.cat-9 { color: #c2410c; } .cat-chip.cat-9 { background: #ffedd5; }
+.cat-10 { color: #4d7c0f; } .cat-chip.cat-10 { background: #ecfccb; }
+.cat-11 { color: #9333ea; } .cat-chip.cat-11 { background: #f3e8ff; }
 
 /* ---------- Logbook & forms ---------- */
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -327,14 +331,33 @@ table.logbook td { font-size: 13px; }
 .lb-Procurement { background: var(--blue-soft); color: var(--blue); }
 .lb-Bid { background: var(--violet-soft); color: var(--violet); }
 .lb-Delivery { background: var(--amber-soft); color: var(--amber); }
-.lb-Other, .lbs-Cancelled { background: #eef2f6; color: var(--muted); }
+.lb-Quotation { background: #e0f4f1; color: #0f766e; }
+.lb-PurchaseOrder { background: #fde8f1; color: #be185d; }
+.lb-Invoice { background: #fdf6d8; color: #a16207; }
+.lb-Expense { background: var(--red-soft); color: var(--red); }
+.lb-Other, .lbs-Cancelled, .lbs-Lost, .ct-Other { background: #eef2f6; color: var(--muted); }
 .lbs-Open { background: var(--blue-soft); color: var(--blue); }
-.lbs-Pending { background: var(--amber-soft); color: var(--amber); }
-.lbs-Completed { background: var(--brand-soft); color: var(--brand); }
+.lbs-Pending, .lbs-Billed { background: var(--amber-soft); color: var(--amber); }
+.lbs-Awarded, .lbs-Delivered { background: var(--violet-soft); color: var(--violet); }
+.lbs-Completed, .lbs-Paid { background: var(--brand-soft); color: var(--brand); }
+.ct-Agency { background: var(--blue-soft); color: var(--blue); }
+.ct-School { background: var(--amber-soft); color: var(--amber); }
+.ct-Supplier { background: var(--violet-soft); color: var(--violet); }
+.ct-Customer { background: var(--brand-soft); color: var(--brand); }
+.danger-text { color: var(--red); font-weight: 600; }
+.warn-text { color: var(--amber); font-weight: 600; }
+table.logbook tr.overdue td { background: #fff7f6; }
+.stat.clickable { cursor: pointer; transition: border-color .12s; }
+.stat.clickable:hover { border-color: var(--brand); }
+.link-btn { background: none; border: 0; padding: 0; color: var(--blue); cursor: pointer; font: inherit; text-decoration: underline; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 18px 0; }
+.seg-btn { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 550; color: var(--muted); cursor: pointer; }
+.seg-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.seg-btn.active { background: var(--brand); border-color: var(--brand); color: #fff; }
 @media (max-width: 720px) {
   .form-grid { grid-template-columns: 1fr; }
   .form-grid .span2 { grid-column: auto; }
   .month-grid, .cat-grid { grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; }
 }
-table.logbook td:nth-child(3), table.logbook td:nth-child(4) { min-width: 150px; }
-table.logbook td:nth-child(8) { min-width: 180px; }
+table.logbook td:nth-child(3), table.logbook td:nth-child(4), table.logbook td:nth-child(5) { min-width: 140px; }
+table.logbook td:nth-child(9) { min-width: 180px; }

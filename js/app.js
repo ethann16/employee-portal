@@ -31,12 +31,14 @@ const state = {
   docs: [],
   profiles: [],
   logbook: [],
+  contacts: [],
   view: null,
   tab: "months",
   empTab: "files",
   myMonth: "",
   monthNav: { year: new Date().getFullYear(), month: null, category: null },
-  lbFilters: { month: "", type: "", status: "", person: "", q: "" },
+  lbFilters: { month: "", type: "", status: "", person: "", q: "", view: "" },
+  ctFilters: { kind: "", q: "" },
   lastMonth: "",
   lastCategory: "",
   filters: { q: "", employee: "", type: "", status: "", from: "", to: "", month: "", category: "" },
@@ -116,6 +118,7 @@ const ICONS = {
   csv: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
@@ -227,6 +230,7 @@ function teardown() {
   state.profile = null;
   state.docs = [];
   state.logbook = [];
+  state.contacts = [];
   state.profiles = [];
   state.queue = [];
   state.view = null;
@@ -241,11 +245,13 @@ async function loadData() {
     .select("*, owner:profiles!documents_owner_id_fkey(id, full_name, email, avatar_url), versions:document_versions!document_versions_document_id_fkey(*)")
     .order("updated_at", { ascending: false });
   const isAdmin = state.profile?.role === "admin";
-  const [docsRes, profRes, lbRes] = await Promise.all([
+  const [docsRes, profRes, lbRes, ctRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
     sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000),
+    sb.from("contacts").select("*").order("name").limit(5000),
   ]);
+  if (ctRes.error) console.error(ctRes.error); else state.contacts = ctRes.data || [];
   if (lbRes.error) console.error(lbRes.error); else state.logbook = lbRes.data || [];
   if (docsRes.error) { console.error(docsRes.error); toast(`Could not load files: ${docsRes.error.message}`, "error"); return; }
   state.docs = (docsRes.data || []).map((d) => {
@@ -270,6 +276,7 @@ function subscribeLive() {
     .channel("portal-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "documents" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "logbook_entries" }, () => scheduleRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "document_versions" }, (p) => {
       const v = p.new;
       if (p.eventType === "INSERT" && v && v.owner_id !== state.profile?.id && state.profile?.role === "admin") {
@@ -477,15 +484,26 @@ function renderStatusScreen(status) {
 // Months, categories and money helpers
 // ---------------------------------------------------------------------
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const LB_TYPES = ["Collection", "Procurement", "Bid", "Delivery", "Other"];
-const LB_STATUSES = ["Open", "Pending", "Completed", "Cancelled"];
+const LB_TYPES = ["Collection", "Procurement", "Bid", "Quotation", "Purchase Order", "Delivery", "Invoice", "Expense", "Other"];
+const LB_STATUSES = ["Open", "Pending", "Awarded", "Lost", "Delivered", "Billed", "Paid", "Completed", "Cancelled"];
+const CONTACT_KINDS = ["Agency", "School", "Supplier", "Customer", "Other"];
+// Money customers owe you (receivable) and money you owe suppliers (payable).
+const RECEIVABLE_TYPES = ["Purchase Order", "Delivery", "Invoice"];
+const PAYABLE_TYPES = ["Procurement", "Expense"];
+const CLOSED_STATUSES = ["Paid", "Completed", "Cancelled", "Lost"];
+const balanceOf = (e) => (CLOSED_STATUSES.includes(e.status) || e.amount == null ? 0 : Math.max(0, (+e.amount || 0) - (+e.amount_paid || 0)));
+const isReceivable = (e) => RECEIVABLE_TYPES.includes(e.entry_type) && balanceOf(e) > 0;
+const isPayable = (e) => PAYABLE_TYPES.includes(e.entry_type) && balanceOf(e) > 0;
+const daysUntil = (d) => (d ? Math.round((new Date(d + "T00:00:00") - new Date(localDay(new Date().toISOString()) + "T00:00:00")) / 86400000) : null);
+const isOverdue = (e) => balanceOf(e) > 0 && e.due_date && daysUntil(e.due_date) < 0;
+const slug = (t) => String(t).replace(/[^A-Za-z]/g, "");
 const thisMonthKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 const monthKeyOf = (dateStr) => (dateStr || "").slice(0, 7);
 const monthLabel = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1]} ${y}`; };
 const monthShort = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1].slice(0, 3)} ${y}`; };
 const money = (n) => (n == null || n === "" ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: CURRENCY }).format(+n));
 const allCategories = () => [...new Set([...CATEGORIES, ...state.docs.map((d) => d.category).filter(Boolean)])];
-const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 8}">${esc(c || "Other")}</span>`;
+const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 12}">${esc(c || "Other")}</span>`;
 const categoryOptions = (selected) => allCategories().map((c) => `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
 const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 
@@ -611,7 +629,7 @@ function renderEmployee() {
   state.view = "employee";
   appEl.innerHTML = `${topbar()}
   <main class="page">
-    <div class="page-head"><div><h1>Hi, ${esc((state.profile.full_name || "").split(" ")[0] || "there")}</h1><p>Upload your files for the month, or record entries in the agency logbook.</p></div></div>
+    <div class="page-head"><div><h1>Hi, ${esc((state.profile.full_name || "").split(" ")[0] || "there")}</h1><p>Upload your files for the month, record entries in the agency logbook, or look up a contact in the directory.</p></div></div>
     <nav class="tabs" id="emp-tabs"></nav>
     <div id="emp-body"></div>
     <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
@@ -634,13 +652,14 @@ function renderEmployee() {
 
 function renderEmployeeTabs() {
   const tab = (k, l, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${l} <span class="count">${n}</span></button>`;
-  $("#emp-tabs").innerHTML = tab("files", "My files", state.docs.length) + tab("logbook", "Agency logbook", state.logbook.length);
+  $("#emp-tabs").innerHTML = tab("files", "My files", state.docs.length) + tab("logbook", "Agency logbook", state.logbook.length) + tab("directory", "Directory", state.contacts.length);
 }
 
 function renderEmployeeTab() {
   renderEmployeeTabs();
   const body = $("#emp-body");
   if (state.empTab === "logbook") return renderLogbookPanel(body);
+  if (state.empTab === "directory") return renderDirectoryPanel(body);
   body.innerHTML = `<div class="stack">
     <section class="card">
       <div class="card-head"><h2>Upload files</h2><span class="small muted">Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT, PNG, JPG · up to 50 MB each</span></div>
@@ -677,7 +696,7 @@ function renderEmployeeTab() {
 function updateEmployee() {
   if (!$("#emp-tabs")) return;
   renderEmployeeTabs();
-  if (state.empTab === "logbook") updateLogbook(); else updateEmployeeFiles();
+  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else updateEmployeeFiles();
 }
 
 function addToQueue(files, targetDocId = "") {
@@ -825,6 +844,11 @@ function renderAdmin() {
     <div id="tab-body"></div>
   </main>`;
   bindTopbar();
+  $("#stats").addEventListener("click", (e) => {
+    if (!e.target.closest("[data-goto-receivables]")) return;
+    Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" });
+    state.tab = "logbook"; renderAdminTab();
+  });
   $("#tabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-tab]");
     if (b && b.dataset.tab !== state.tab) { state.tab = b.dataset.tab; renderAdminTab(); }
@@ -838,6 +862,7 @@ function updateAdmin() {
   if (state.tab === "months") updateMonths();
   else if (state.tab === "all") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
   else if (state.tab === "logbook") updateLogbook();
+  else if (state.tab === "directory") updateDirectory();
   else if (state.tab === "employees") renderEmployeesPanel();
   else if (state.tab === "trash") renderTrashPanel();
 }
@@ -854,7 +879,7 @@ function renderStats() {
   $("#stats").innerHTML = `
     <div class="card stat"><div class="label">Documents in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${thisMonth}</div><div class="sub">${active.length} documents in total</div></div>
     <div class="card stat"><div class="label">Uploads today</div><div class="value">${uploadsToday}</div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</div></div>
-    <div class="card stat"><div class="label">Logbook entries in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${state.logbook.filter((e) => monthKeyOf(e.period_month) === mk).length}</div><div class="sub">${pending ? `${pending} ${pending === 1 ? "person" : "people"} waiting for approval` : "No one waiting for approval"}</div></div>
+    <div class="card stat clickable" data-goto-receivables title="Open unpaid invoices in the logbook"><div class="label">Unpaid by customers</div><div class="value">${money(state.logbook.filter(isReceivable).reduce((s, e) => s + balanceOf(e), 0))}</div><div class="sub">${(() => { const od = state.logbook.filter((e) => isReceivable(e) && isOverdue(e)).length; return od ? `<span class="danger-text">${od} overdue</span> · ` : ""; })()}${pending ? `${pending} ${pending === 1 ? "person" : "people"} waiting for approval` : "No one waiting for approval"}</div></div>
     <div class="card stat"><div class="label">Storage used (free plan)</div><div class="value">${fmtSize(used)}</div><div class="sub">${pct.toFixed(1)}% of 1 GB</div>
       <div class="meter ${pct > 90 ? "full" : pct > 70 ? "warn" : ""}"><span style="width:${Math.max(pct, 0.5)}%"></span></div></div>`;
 }
@@ -865,7 +890,7 @@ function renderTabs() {
   const active = state.docs.filter((d) => !d.deleted_at).length;
   const tab = (key, label, count, alert = false) => `<button class="tab ${state.tab === key ? "active" : ""}" data-tab="${key}">${label}${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
   $("#tabs").innerHTML = tab("months", "Months", null) + tab("all", "All files", active) + tab("logbook", "Agency logbook", state.logbook.length)
-    + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
+    + tab("directory", "Directory", state.contacts.length) + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
 }
 
 function renderAdminTab() {
@@ -874,6 +899,7 @@ function renderAdminTab() {
   const body = $("#tab-body");
   if (state.tab === "months") return renderMonthsPanel(body);
   if (state.tab === "logbook") return renderLogbookPanel(body);
+  if (state.tab === "directory") return renderDirectoryPanel(body);
   if (state.tab === "all") {
     const f = state.filters;
     body.innerHTML = `<section class="card">
@@ -932,7 +958,7 @@ function renderMonthsPanel(body) {
       else if (t.dataset.cat !== undefined) nav.category = t.dataset.cat;
       else if (t.dataset.crumb === "year") { nav.month = null; nav.category = null; }
       else if (t.dataset.crumb === "month") nav.category = null;
-      else if (t.dataset.gotoLogbook) { state.lbFilters.month = t.dataset.gotoLogbook; state.tab = "logbook"; return renderAdminTab(); }
+      else if (t.dataset.gotoLogbook) { Object.assign(state.lbFilters, { month: t.dataset.gotoLogbook, view: "" }); state.tab = "logbook"; return renderAdminTab(); }
       else if (t.dataset.mExport !== undefined) return exportDocsCsv(monthRows(), "month-files");
       return updateMonths();
     }
@@ -974,7 +1000,7 @@ function updateMonths() {
       return `<button class="month-card ${k === nowKey ? "now" : ""} ${md.length || lb ? "" : "empty-month"}" data-month="${i + 1}">
         <div class="month-name">${name}</div>
         <div class="month-count"><b>${md.length}</b> file${md.length === 1 ? "" : "s"}${people ? ` · ${people} ${people === 1 ? "person" : "people"}` : ""}${lb ? ` · ${lb} logbook` : ""}</div>
-        <div class="month-cats">${cats.slice(0, 4).map(([c, n]) => `<span class="cat-chip cat-${allCategories().indexOf(c) % 8}">${esc(c)} ${n}</span>`).join("")}${cats.length > 4 ? `<span class="small faint">+${cats.length - 4}</span>` : ""}</div>
+        <div class="month-cats">${cats.slice(0, 4).map(([c, n]) => `<span class="cat-chip cat-${allCategories().indexOf(c) % 12}">${esc(c)} ${n}</span>`).join("")}${cats.length > 4 ? `<span class="small faint">+${cats.length - 4}</span>` : ""}</div>
       </button>`;
     }).join("")}</div>`;
     return;
@@ -986,14 +1012,14 @@ function updateMonths() {
     body.innerHTML = `<div class="cat-grid">${allCategories().map((c, i) => {
       const cd = md.filter((d) => d.category === c);
       const latest = cd.map((d) => d.latest?.uploaded_at).filter(Boolean).sort().pop();
-      return `<button class="cat-card cat-${i % 8}" data-cat="${esc(c)}">
+      return `<button class="cat-card cat-${i % 12}" data-cat="${esc(c)}">
         <div class="cat-icon">${icon("folder")}</div>
         <div><div class="cat-name">${esc(c)}</div><div class="small muted">${cd.length} file${cd.length === 1 ? "" : "s"}${latest ? ` · last ${relTime(latest)}` : ""}</div></div>
       </button>`;
     }).join("")}
       <button class="cat-card logbook-card" data-goto-logbook="${key}">
         <div class="cat-icon">${icon("book")}</div>
-        <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}</div></div>
+        <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}${lb.filter(isReceivable).length ? ` · ${lb.filter(isReceivable).length} unpaid` : ""}</div></div>
       </button></div>
       <div class="section-label">All files in ${MONTH_NAMES[nav.month - 1]} ${nav.year}</div>
       <div class="table-wrap" id="m-table"></div>`;
@@ -1107,17 +1133,20 @@ function exportDocsCsv(rows, name) {
 // ---------------------------------------------------------------------
 // Agency logbook (shared by employees and the administrator)
 // ---------------------------------------------------------------------
+const LB_VIEWS = [["", "All entries"], ["receivable", "Unpaid by customers"], ["payable", "Owed to suppliers"], ["due", "Due in 14 days / overdue"]];
+
 function renderLogbookPanel(body) {
   const admin = state.profile.role === "admin";
   const f = state.lbFilters;
   body.innerHTML = `<div class="stats" id="lb-stats"></div>
     <section class="card" id="lb-card">
+      <div class="seg" id="lb-views">${LB_VIEWS.map(([k, l]) => `<button class="seg-btn ${f.view === k ? "active" : ""}" data-view="${k}">${l}</button>`).join("")}</div>
       <div class="filters">
         <label class="field">Month<input type="month" class="input" id="lb-month" value="${esc(f.month)}"></label>
         <label class="field">Type<select class="select" id="lb-type"><option value="">All types</option>${LB_TYPES.map((t) => `<option ${t === f.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label class="field">Status<select class="select" id="lb-status"><option value="">Any status</option>${LB_STATUSES.map((t) => `<option ${t === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         ${admin ? `<label class="field">Encoded by<select class="select" id="lb-person"></select></label>` : ""}
-        <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, city, number, reference" value="${esc(f.q)}"></label>
+        <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, supplier, city, number, reference" value="${esc(f.q)}"></label>
         <div style="display:flex;gap:8px">
           <button class="btn" id="lb-all">All months</button>
           <button class="btn" id="lb-export">${icon("csv")} Export</button>
@@ -1130,6 +1159,14 @@ function renderLogbookPanel(body) {
   const bind = (id, key, ev = "change") => $(id).addEventListener(ev, (e) => { f[key] = e.target.value; updateLogbook(); });
   bind("#lb-month", "month"); bind("#lb-type", "type"); bind("#lb-status", "status"); bind("#lb-q", "q", "input");
   if (admin) bind("#lb-person", "person");
+  $("#lb-views").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-view]");
+    if (!b) return;
+    f.view = b.dataset.view;
+    if (f.view) { f.month = ""; $("#lb-month").value = ""; }
+    $("#lb-views").querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+    updateLogbook();
+  });
   $("#lb-all").addEventListener("click", () => { f.month = ""; $("#lb-month").value = ""; updateLogbook(); });
   $("#lb-add").addEventListener("click", () => openLogbookForm());
   $("#lb-export").addEventListener("click", exportLogbookCsv);
@@ -1137,16 +1174,28 @@ function renderLogbookPanel(body) {
   updateLogbook();
 }
 
-function filteredLogbook() {
-  const f = state.lbFilters;
+function filteredLogbook(ignoreView = false) {
+  const f = ignoreView ? { ...state.lbFilters, view: "" } : state.lbFilters;
   const q = f.q.trim().toLowerCase();
   let rows = [...state.logbook];
   if (f.month) rows = rows.filter((e) => monthKeyOf(e.period_month) === f.month);
   if (f.type) rows = rows.filter((e) => e.entry_type === f.type);
   if (f.status) rows = rows.filter((e) => e.status === f.status);
   if (f.person) rows = rows.filter((e) => e.created_by === f.person);
-  if (q) rows = rows.filter((e) => [e.agency, e.school, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  if (f.view === "receivable") rows = rows.filter(isReceivable);
+  if (f.view === "payable") rows = rows.filter(isPayable);
+  if (f.view === "due") rows = rows.filter((e) => balanceOf(e) > 0 && e.due_date && daysUntil(e.due_date) <= 14);
+  if (q) rows = rows.filter((e) => [e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  if (f.view) return rows.sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
   return rows.sort((a, b) => (b.entry_date || "").localeCompare(a.entry_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
+}
+
+function dueHtml(e) {
+  if (!e.due_date) return "";
+  const n = daysUntil(e.due_date);
+  const open = balanceOf(e) > 0;
+  const hint = !open ? "" : n < 0 ? `<div class="danger-text small">${-n} day${n === -1 ? "" : "s"} overdue</div>` : n <= 7 ? `<div class="warn-text small">${n === 0 ? "due today" : `in ${n} day${n === 1 ? "" : "s"}`}</div>` : "";
+  return `${esc(fmtDay(e.due_date))}${hint}`;
 }
 
 function updateLogbook() {
@@ -1160,67 +1209,110 @@ function updateLogbook() {
     personSel.value = state.lbFilters.person;
   }
   const rows = filteredLogbook();
-  const sum = (type, field) => rows.filter((e) => e.entry_type === type).reduce((s, e) => s + (+e[field] || 0), 0);
-  const bids = rows.filter((e) => e.entry_type === "Bid");
+  const periodRows = filteredLogbook(true);
+  const of = (types) => periodRows.filter((e) => types.includes(e.entry_type));
+  const total = (list, field = "amount") => list.reduce((s, e) => s + (+e[field] || 0), 0);
+  const collected = total(of(["Collection"]));
+  const spent = total(of(["Procurement", "Expense"]));
+  const bids = of(["Bid"]);
+  const won = bids.filter((e) => e.status === "Awarded").length, lost = bids.filter((e) => e.status === "Lost").length;
+  // Unpaid balances ignore the month filter on purpose: an old unpaid invoice still matters.
+  const recv = state.logbook.filter(isReceivable), pay = state.logbook.filter(isPayable);
+  const overdue = recv.filter(isOverdue).length;
   const period = state.lbFilters.month ? monthLabel(state.lbFilters.month) : "All months";
   $("#lb-stats").innerHTML = `
-    <div class="card stat"><div class="label">Collections · ${esc(period)}</div><div class="value">${money(sum("Collection", "amount")) || money(0)}</div><div class="sub">${rows.filter((e) => e.entry_type === "Collection").length} entries</div></div>
-    <div class="card stat"><div class="label">Procurements · ${esc(period)}</div><div class="value">${money(sum("Procurement", "amount")) || money(0)}</div><div class="sub">${rows.filter((e) => e.entry_type === "Procurement").length} entries</div></div>
-    <div class="card stat"><div class="label">Bids · ${esc(period)}</div><div class="value">${bids.length}</div><div class="sub">Total bid prices ${money(sum("Bid", "bid_price")) || money(0)}</div></div>
-    <div class="card stat"><div class="label">Schools · Cities</div><div class="value">${new Set(rows.map((e) => e.school.trim().toLowerCase()).filter(Boolean)).size} · ${new Set(rows.map((e) => e.city.trim().toLowerCase()).filter(Boolean)).size}</div><div class="sub">${rows.length} entries shown</div></div>`;
+    <div class="card stat"><div class="label">Collected · ${esc(period)}</div><div class="value">${money(collected)}</div><div class="sub">${of(["Collection"]).length} collections</div></div>
+    <div class="card stat"><div class="label">Procurements + expenses · ${esc(period)}</div><div class="value">${money(spent)}</div><div class="sub">Net ${money(collected - spent)}</div></div>
+    <div class="card stat"><div class="label">Unpaid by customers</div><div class="value">${money(total(recv.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${recv.length} open${overdue ? ` · <span class="danger-text">${overdue} overdue</span>` : ""}</div></div>
+    <div class="card stat"><div class="label">Owed to suppliers</div><div class="value">${money(total(pay.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${pay.length} unpaid bill${pay.length === 1 ? "" : "s"}</div></div>
+    <div class="card stat"><div class="label">Bids · ${esc(period)}</div><div class="value">${bids.length}</div><div class="sub">${won + lost ? `${won} won, ${lost} lost (${Math.round((won / (won + lost)) * 100)}% win rate)` : `Total bid prices ${money(total(bids, "bid_price"))}`}</div></div>
+    <div class="card stat"><div class="label">Schools · Cities</div><div class="value">${new Set(periodRows.map((e) => (e.school || "").trim().toLowerCase()).filter(Boolean)).size} · ${new Set(periodRows.map((e) => (e.city || "").trim().toLowerCase()).filter(Boolean)).size}</div><div class="sub">${rows.length} entries shown</div></div>`;
   $("#lb-foot").textContent = `${rows.length} of ${state.logbook.length} entries`;
   if (!rows.length) {
     wrap.innerHTML = `<div class="empty">${icon("book")}<div>${state.logbook.length ? "No entries match these filters." : "No logbook entries yet. Click “New entry” to add the first one."}</div></div>`;
     return;
   }
   wrap.innerHTML = `<table class="data logbook"><thead><tr>
-      <th>Date</th><th>Type</th><th>Agency</th><th>School</th><th>City</th><th>Contact no.</th><th>Reference</th><th>Description</th>
-      <th class="num">Amount</th><th class="num">Bid price</th><th>Status</th>${admin ? "<th>Encoded by</th>" : ""}<th></th></tr></thead><tbody>
-    ${rows.map((e) => `<tr>
+      <th>Date</th><th>Type</th><th>Agency</th><th>School</th><th>Supplier</th><th>City</th><th>Contact no.</th><th>Reference</th><th>Description</th>
+      <th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th><th>Due</th><th class="num">Bid price</th><th>Status</th>${admin ? "<th>Encoded by</th>" : ""}<th></th></tr></thead><tbody>
+    ${rows.map((e) => { const bal = balanceOf(e); return `<tr class="${isOverdue(e) ? "overdue" : ""}">
       <td class="nowrap">${esc(fmtDay(e.entry_date))}</td>
-      <td><span class="badge lb-${esc(e.entry_type)}">${esc(e.entry_type)}</span></td>
-      <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.city)}</td>
+      <td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span></td>
+      <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.supplier)}</td><td>${esc(e.city)}</td>
       <td class="nowrap">${esc(e.contact_number)}</td><td class="nowrap">${esc(e.reference_no)}</td>
       <td class="small" style="max-width:240px">${esc(e.description)}${e.notes ? `<div class="faint">${esc(e.notes)}</div>` : ""}</td>
-      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.bid_price))}</td>
-      <td><span class="badge lbs-${esc(e.status)}">${esc(e.status)}</span></td>
+      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.amount_paid))}</td>
+      <td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>
+      <td class="nowrap">${dueHtml(e)}</td>
+      <td class="num nowrap">${esc(money(e.bid_price))}</td>
+      <td><span class="badge lbs-${slug(e.status)}">${esc(e.status)}</span></td>
       ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
       <td class="actions">
+        ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
+        <button class="icon-btn" data-lb="copy" data-id="${e.id}" title="Duplicate as a new entry">${icon("plus")}</button>
         ${admin ? `<button class="icon-btn danger" data-lb="delete" data-id="${e.id}" title="Delete">${icon("trash")}</button>` : ""}
-      </td></tr>`).join("")}</tbody></table>`;
+      </td></tr>`; }).join("")}</tbody></table>`;
 }
 
-function openLogbookForm(entry = null) {
-  const e = entry || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
+// Suggestions for the text boxes, from the directory and earlier entries.
+function suggestions(field, kind) {
+  const set = new Set(state.logbook.map((e) => (e[field] || "").trim()).filter(Boolean));
+  for (const c of state.contacts) {
+    if (field === "city" && c.city) set.add(c.city);
+    else if (kind && c.kind === kind) set.add(c.name);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 500).map((v) => `<option value="${esc(v)}">`).join("");
+}
+
+function openLogbookForm(entry = null, copyFrom = null) {
+  const base = copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, status: "Open" } : null;
+  const e = entry || base || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
   const v = (k) => esc(e[k] ?? "");
   const m = openModal(`
     <div class="modal-head">${icon("book")}<h2>${entry ? "Edit logbook entry" : "New logbook entry"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
     <form class="modal-body" id="lb-form">
+      <datalist id="dl-agency">${suggestions("agency", "Agency")}</datalist>
+      <datalist id="dl-school">${suggestions("school", "School")}</datalist>
+      <datalist id="dl-supplier">${suggestions("supplier", "Supplier")}</datalist>
+      <datalist id="dl-city">${suggestions("city")}</datalist>
       <div class="form-grid">
         <label class="field">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
         <label class="field">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field">Agency<input class="input" name="agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
-        <label class="field">School<input class="input" name="school" value="${v("school")}" maxlength="200"></label>
-        <label class="field">City<input class="input" name="city" value="${v("city")}" maxlength="120"></label>
+        <label class="field">Agency / customer<input class="input" name="agency" list="dl-agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
+        <label class="field">School<input class="input" name="school" list="dl-school" value="${v("school")}" maxlength="200"></label>
+        <label class="field">Supplier<input class="input" name="supplier" list="dl-supplier" value="${v("supplier")}" maxlength="200" placeholder="Who you bought from"></label>
+        <label class="field">City<input class="input" name="city" list="dl-city" value="${v("city")}" maxlength="120"></label>
         <label class="field">Contact number<input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
-        <label class="field">Reference / PO / OR no.<input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
-        <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field">Amount (${esc(CURRENCY)})<input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Collection or procurement amount"></label>
+        <label class="field">Reference / PO / OR / invoice no.<input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
+        <label class="field">Amount (${esc(CURRENCY)})<input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Total of this entry"></label>
+        <label class="field">Amount paid so far (${esc(CURRENCY)})<input class="input" name="amount_paid" type="number" step="0.01" min="0" value="${v("amount_paid")}" placeholder="For invoices, POs and bills"></label>
+        <label class="field">Due date<input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
         <label class="field">Bid price (${esc(CURRENCY)})<input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
-        <label class="field span2">Description<input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="What was collected, procured or bid on"></label>
+        <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <div class="field small muted" style="align-self:end">Balance is worked out for you: amount minus paid, until the status is Paid, Completed, Lost or Cancelled.</div>
+        <label class="field span2">Description<input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="Items, quantities, what was collected, procured or bid on"></label>
         <label class="field span2">Notes<textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
       </div>
     </form>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lb-save">${entry ? "Save changes" : "Add entry"}</button></div>`, "medium");
   const form = $("#lb-form", m.el);
   form.querySelector("[name=agency]").focus();
+  // Picking a known name fills in the city and phone from the directory.
+  form.addEventListener("change", (ev) => {
+    if (!["agency", "school", "supplier"].includes(ev.target.name)) return;
+    const c = state.contacts.find((x) => x.name.toLowerCase() === ev.target.value.trim().toLowerCase());
+    if (!c) return;
+    if (c.city && !form.city.value) form.city.value = c.city;
+    if (c.phone && !form.contact_number.value) form.contact_number.value = c.phone;
+  });
   const save = async () => {
     if (!form.reportValidity()) return;
     const fd = new FormData(form);
-    const rec = Object.fromEntries(["entry_date", "entry_type", "agency", "school", "city", "contact_number", "reference_no", "status", "description"].map((k) => [k, String(fd.get(k) || "").trim()]));
+    const rec = Object.fromEntries(["entry_date", "entry_type", "agency", "school", "supplier", "city", "contact_number", "reference_no", "status", "description"].map((k) => [k, String(fd.get(k) || "").trim()]));
     rec.notes = String(fd.get("notes") || "").trim() || null;
-    for (const k of ["amount", "bid_price"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
+    rec.due_date = String(fd.get("due_date") || "") || null;
+    for (const k of ["amount", "amount_paid", "bid_price"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
     const btn = $("#lb-save", m.el);
     btn.disabled = true;
     const res = entry
@@ -1230,7 +1322,7 @@ function openLogbookForm(entry = null) {
     if (res.error) return toast(res.error.message, "error");
     m.close();
     toast(entry ? "Entry updated" : "Entry added", "success");
-    if (!entry) state.lbFilters.month = monthKeyOf(rec.entry_date) || state.lbFilters.month;
+    if (!entry && !state.lbFilters.view) state.lbFilters.month = monthKeyOf(rec.entry_date) || state.lbFilters.month;
     const mi = $("#lb-month"); if (mi) mi.value = state.lbFilters.month;
     await loadData(); refreshView();
   };
@@ -1244,6 +1336,15 @@ async function onLogbookAction(ev) {
   const entry = state.logbook.find((e) => e.id === b.dataset.id);
   if (!entry) return;
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
+  if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
+  if (b.dataset.lb === "paid") {
+    const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money(entry.amount))} and the status becomes Paid.`, confirmText: "Mark paid" });
+    if (!ok) return;
+    const { error } = await sb.from("logbook_entries").update({ amount_paid: entry.amount, status: "Paid" }).eq("id", entry.id);
+    if (error) return toast(error.message, "error");
+    toast("Marked as paid", "success");
+    await loadData(); return refreshView();
+  }
   const ok = await confirmDialog({
     title: "Delete this entry?",
     body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || "")} · ${esc(fmtDay(entry.entry_date))}. This can't be undone.`,
@@ -1257,9 +1358,130 @@ async function onLogbookAction(ev) {
 }
 
 function exportLogbookCsv() {
-  downloadCsv(["Date", "Month", "Type", "Agency", "School", "City", "Contact number", "Reference", "Description", "Amount", "Bid price", "Status", "Notes", "Encoded by"],
-    filteredLogbook().map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.city, e.contact_number, e.reference_no, e.description, e.amount ?? "", e.bid_price ?? "", e.status, e.notes, e.created_by_name]),
+  downloadCsv(["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "Description", "Amount", "Paid", "Balance", "Due date", "Bid price", "Status", "Notes", "Encoded by"],
+    filteredLogbook().map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.amount ?? "", e.amount_paid ?? "", balanceOf(e) || "", e.due_date || "", e.bid_price ?? "", e.status, e.notes, e.created_by_name]),
     "agency-logbook");
+}
+
+// ---------------------------------------------------------------------
+// Directory of agencies, schools, suppliers and customers
+// ---------------------------------------------------------------------
+function renderDirectoryPanel(body) {
+  const f = state.ctFilters;
+  body.innerHTML = `<section class="card">
+      <div class="filters">
+        <label class="field">Kind<select class="select" id="ct-kind"><option value="">Everyone</option>${CONTACT_KINDS.map((k) => `<option ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+        <label class="field grow">Search<input class="input search" id="ct-q" placeholder="Name, contact person, phone, city, TIN" value="${esc(f.q)}"></label>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="ct-export">${icon("csv")} Export</button>
+          <button class="btn primary" id="ct-add">${icon("plus")} New contact</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="ct-table"></div>
+      <div class="preview-note" id="ct-foot" style="border-top:1px solid var(--border);border-bottom:none"></div>
+    </section>`;
+  $("#ct-kind").addEventListener("change", (e) => { f.kind = e.target.value; updateDirectory(); });
+  $("#ct-q").addEventListener("input", (e) => { f.q = e.target.value; updateDirectory(); });
+  $("#ct-add").addEventListener("click", () => openContactForm());
+  $("#ct-export").addEventListener("click", () => downloadCsv(["Name", "Kind", "Contact person", "Phone", "Email", "City", "Address", "TIN", "Notes", "Unpaid balance"],
+    filteredContacts().map((c) => [c.name, c.kind, c.contact_person, c.phone, c.email, c.city, c.address, c.tin, c.notes, contactStats(c).balance || ""]), "directory"));
+  $("#ct-table").addEventListener("click", onContactAction);
+  updateDirectory();
+}
+
+function filteredContacts() {
+  const f = state.ctFilters, q = f.q.trim().toLowerCase();
+  return state.contacts.filter((c) => (!f.kind || c.kind === f.kind)
+    && (!q || [c.name, c.contact_person, c.phone, c.email, c.city, c.address, c.tin, c.notes].some((s) => (s || "").toLowerCase().includes(q))));
+}
+
+function contactStats(c) {
+  const n = c.name.trim().toLowerCase();
+  const rows = state.logbook.filter((e) => [e.agency, e.school, e.supplier].some((s) => (s || "").trim().toLowerCase() === n));
+  return { count: rows.length, balance: rows.reduce((s, e) => s + balanceOf(e), 0), last: rows.map((e) => e.entry_date).sort().pop() };
+}
+
+function updateDirectory() {
+  const wrap = $("#ct-table");
+  if (!wrap) return;
+  const admin = state.profile.role === "admin";
+  const rows = filteredContacts();
+  $("#ct-foot").textContent = `${rows.length} of ${state.contacts.length} contacts`;
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty">${icon("users")}<div>${state.contacts.length ? "No contacts match." : "No contacts yet. Add the agencies, schools and suppliers you deal with, and the logbook will suggest them as you type."}</div></div>`;
+    return;
+  }
+  wrap.innerHTML = `<table class="data"><thead><tr><th>Name</th><th>Kind</th><th>Contact person</th><th>Phone</th><th>Email</th><th>City</th><th>TIN</th><th class="num">Logbook</th><th class="num">Unpaid</th><th></th></tr></thead><tbody>
+    ${rows.map((c) => { const st = contactStats(c); return `<tr>
+      <td><b>${esc(c.name)}</b>${c.address ? `<div class="small faint">${esc(c.address)}</div>` : ""}${c.notes ? `<div class="small muted">${esc(c.notes)}</div>` : ""}</td>
+      <td><span class="badge ct-${esc(c.kind)}">${esc(c.kind)}</span></td>
+      <td>${esc(c.contact_person)}</td>
+      <td class="nowrap">${c.phone ? `<a href="tel:${esc(c.phone.replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : ""}</td>
+      <td>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ""}</td>
+      <td>${esc(c.city)}</td><td class="nowrap">${esc(c.tin)}</td>
+      <td class="num">${st.count ? `<button class="link-btn" data-ct="entries" data-id="${c.id}">${st.count} entr${st.count === 1 ? "y" : "ies"}</button>` : ""}</td>
+      <td class="num nowrap">${st.balance ? `<b>${esc(money(st.balance))}</b>` : ""}</td>
+      <td class="actions">
+        <button class="icon-btn" data-ct="edit" data-id="${c.id}" title="Edit">${icon("edit")}</button>
+        ${admin ? `<button class="icon-btn danger" data-ct="delete" data-id="${c.id}" title="Delete">${icon("trash")}</button>` : ""}
+      </td></tr>`; }).join("")}</tbody></table>`;
+}
+
+function openContactForm(c = null) {
+  const e = c || { kind: state.ctFilters.kind || "Agency" };
+  const v = (k) => esc(e[k] ?? "");
+  const m = openModal(`
+    <div class="modal-head">${icon("users")}<h2>${c ? "Edit contact" : "New contact"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <form class="modal-body" id="ct-form"><div class="form-grid">
+      <label class="field span2">Name<input class="input" name="name" value="${v("name")}" maxlength="200" required placeholder="Agency, school or company name"></label>
+      <label class="field">Kind<select class="select" name="kind">${CONTACT_KINDS.map((k) => `<option ${k === e.kind ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label class="field">Contact person<input class="input" name="contact_person" value="${v("contact_person")}" maxlength="200"></label>
+      <label class="field">Phone<input class="input" name="phone" value="${v("phone")}" maxlength="60" inputmode="tel"></label>
+      <label class="field">Email<input class="input" name="email" type="email" value="${v("email")}" maxlength="200"></label>
+      <label class="field">City<input class="input" name="city" value="${v("city")}" maxlength="120"></label>
+      <label class="field">TIN<input class="input" name="tin" value="${v("tin")}" maxlength="40"></label>
+      <label class="field span2">Address<input class="input" name="address" value="${v("address")}" maxlength="300"></label>
+      <label class="field span2">Notes<textarea class="input" name="notes" rows="2" maxlength="1000" placeholder="Payment terms, delivery instructions, office hours">${v("notes")}</textarea></label>
+    </div></form>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ct-save">${c ? "Save changes" : "Add contact"}</button></div>`, "medium");
+  const form = $("#ct-form", m.el);
+  form.name.focus();
+  const save = async () => {
+    if (!form.reportValidity()) return;
+    const fd = new FormData(form);
+    const rec = Object.fromEntries(["name", "kind", "contact_person", "phone", "email", "city", "tin", "address"].map((k) => [k, String(fd.get(k) || "").trim()]));
+    rec.notes = String(fd.get("notes") || "").trim() || null;
+    if (!c && state.contacts.some((x) => x.name.toLowerCase() === rec.name.toLowerCase())) return toast(`${rec.name} is already in the directory`, "error");
+    const btn = $("#ct-save", m.el);
+    btn.disabled = true;
+    const res = c ? await sb.from("contacts").update(rec).eq("id", c.id) : await sb.from("contacts").insert({ ...rec, created_by: state.profile.id });
+    btn.disabled = false;
+    if (res.error) return toast(res.error.message, "error");
+    m.close();
+    toast(c ? "Contact updated" : "Contact added", "success");
+    await loadData(); refreshView();
+  };
+  $("#ct-save", m.el).addEventListener("click", save);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); save(); });
+}
+
+async function onContactAction(ev) {
+  const b = ev.target.closest("[data-ct]");
+  if (!b) return;
+  const c = state.contacts.find((x) => x.id === b.dataset.id);
+  if (!c) return;
+  if (b.dataset.ct === "edit") return openContactForm(c);
+  if (b.dataset.ct === "entries") {
+    Object.assign(state.lbFilters, { month: "", type: "", status: "", person: "", view: "", q: c.name });
+    if (state.view === "admin") { state.tab = "logbook"; renderAdminTab(); } else { state.empTab = "logbook"; renderEmployeeTab(); }
+    return;
+  }
+  const ok = await confirmDialog({ title: `Delete ${esc(c.name)}?`, body: "Logbook entries that mention this name are kept. This can't be undone.", confirmText: "Delete", danger: true });
+  if (!ok) return;
+  const { error } = await sb.from("contacts").delete().eq("id", c.id);
+  if (error) return toast(error.message, "error");
+  toast("Contact deleted", "success");
+  await loadData(); refreshView();
 }
 
 // ---------- Employees tab ----------
