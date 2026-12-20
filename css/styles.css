@@ -361,3 +361,14 @@ table.logbook tr.overdue td { background: #fff7f6; }
 }
 table.logbook td:nth-child(3), table.logbook td:nth-child(4), table.logbook td:nth-child(5) { min-width: 140px; }
 table.logbook td:nth-child(9) { min-width: 180px; }
+
+/* ---------- Phone app & notifications ---------- */
+#app-btn { position: relative; }
+#app-btn .dot { position: absolute; top: 6px; left: 22px; width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+#app-btn .dot.on { background: var(--brand); box-shadow: 0 0 0 2px var(--surface); }
+ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14px; }
+.topbar { padding-top: env(safe-area-inset-top); height: calc(60px + env(safe-area-inset-top)); }
+.backdrop > .modal { min-width: 0; }
+.modal-body { overflow-wrap: anywhere; }
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs .tab { white-space: nowrap; flex: none; }

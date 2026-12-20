@@ -109,6 +109,8 @@ const ICONS = {
   restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   file: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  mobile: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
   logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -428,11 +430,124 @@ function topbar() {
     <div class="brand"><div class="brand-logo">${icon("sheet")}</div>${esc(COMPANY_NAME)}</div>
     <div class="spacer"></div>
     ${liveHtml()}
+    <button class="btn ghost sm" id="app-btn" title="Phone app and notifications">${icon(p.role === "admin" ? "bell" : "mobile")}<span class="hide-sm">${p.role === "admin" ? "Alerts" : "Get the app"}</span><span class="dot ${pushState.on ? "on" : ""}" id="push-dot"></span></button>
     <div class="user-chip">${avatarHtml(p)}<div class="user-meta"><div class="name">${esc(p.full_name || p.email)}</div><div class="role">${p.role === "admin" ? "Administrator" : "Employee"}</div></div></div>
     <button class="btn ghost sm" id="signout" title="Sign out">${icon("logout")}<span class="hide-sm">Sign out</span></button>
   </header>`;
 }
-function bindTopbar() { $("#signout").addEventListener("click", signOut); }
+function bindTopbar() {
+  $("#signout").addEventListener("click", signOut);
+  $("#app-btn").addEventListener("click", openAppDialog);
+  refreshPushState();
+}
+
+// ---------------------------------------------------------------------
+// Phone app (installable web app) and push notifications
+// ---------------------------------------------------------------------
+const NOTIFY_URL = `${SUPABASE_URL}/functions/v1/send-notifications`;
+const pushState = { on: false, supported: "serviceWorker" in navigator && "PushManager" in window && "Notification" in window };
+let installPrompt = null;
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = () => /android/i.test(navigator.userAgent);
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("Service worker not registered", e));
+}
+
+async function currentSubscription() {
+  if (!pushState.supported) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+async function refreshPushState() {
+  try { pushState.on = !!(await currentSubscription()) && Notification.permission === "granted"; } catch { pushState.on = false; }
+  const dot = $("#push-dot"); if (dot) dot.classList.toggle("on", pushState.on);
+  const st = $("#push-status"); if (st) renderPushControls();
+}
+
+function b64ToBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function enablePush() {
+  if (Notification.permission === "denied") throw new Error("Notifications are blocked for this site. Allow them in your phone or browser settings, then try again.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications were not allowed.");
+  const res = await fetch(`${NOTIFY_URL}?key=1`);
+  const { publicKey, error } = await res.json();
+  if (!publicKey) throw new Error(error || "The notification service isn't set up yet.");
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const cur = sub.options?.applicationServerKey;
+    const same = cur && btoa(String.fromCharCode(...new Uint8Array(cur))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === publicKey;
+    if (!same) { await sub.unsubscribe(); sub = null; }
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  const j = sub.toJSON();
+  const { error: rpcErr } = await sb.rpc("save_push_subscription", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_user_agent: navigator.userAgent });
+  if (rpcErr) throw rpcErr;
+}
+
+async function disablePush() {
+  const sub = await currentSubscription();
+  if (!sub) return;
+  await sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+  await sub.unsubscribe();
+}
+
+function renderPushControls() {
+  const box = $("#push-status");
+  if (!box) return;
+  const admin = state.profile?.role === "admin";
+  if (!admin) { box.innerHTML = ""; return; }
+  let html;
+  if (!pushState.supported) {
+    html = isIOS() && !isStandalone()
+      ? `<p class="small">On iPhone, notifications work only from the installed app. Add it to your Home Screen first (steps above), open it from the new icon, then tap the bell at the top again.</p>`
+      : `<p class="small">This browser can't receive notifications. Use Chrome on Android, Safari on iPhone (installed app), or Chrome, Edge or Safari on a computer.</p>`;
+  } else if (pushState.on) {
+    html = `<p class="small"><span class="badge b-approved">On</span> This device will be notified about new uploads, people waiting for approval, and overdue invoices (every morning at 8:00).</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="push-test">${icon("bell")} Send a test</button><button class="btn ghost" id="push-off">Turn off on this device</button></div>`;
+  } else {
+    html = `<p class="small">Get an alert on this device when someone uploads a file, when a new person is waiting for approval, and every morning if invoices are overdue.</p>
+      <button class="btn primary" id="push-on">${icon("bell")} Turn on notifications</button>`;
+  }
+  box.innerHTML = html;
+  const run = (id, fn, done) => { const b = $(id); if (b) b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await fn(); if (done) toast(done, "success"); } catch (e) { toast(e.message || String(e), "error"); }
+    b.disabled = false; await refreshPushState();
+  }); };
+  run("#push-on", enablePush, "Notifications are on for this device");
+  run("#push-off", disablePush, "Notifications turned off for this device");
+  run("#push-test", async () => { const { error } = await sb.rpc("send_test_notification"); if (error) throw error; }, "Test sent. It should arrive in a few seconds.");
+}
+
+function openAppDialog() {
+  const steps = isIOS()
+    ? `<ol class="steps"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>IMES Portal</b> from your Home Screen and sign in.</li></ol>`
+    : isAndroid()
+      ? `<ol class="steps"><li>Open this page in <b>Chrome</b>.</li><li>Tap <b>Install app</b> below, or the ⋮ menu → <b>Add to Home screen</b> / <b>Install app</b>.</li><li>Open <b>IMES Portal</b> from your home screen.</li></ol>`
+      : `<ol class="steps"><li><b>iPhone:</b> open the link in Safari → Share → <b>Add to Home Screen</b>.</li><li><b>Android:</b> open it in Chrome → ⋮ menu → <b>Install app</b>.</li><li><b>Computer:</b> in Chrome or Edge, click the install icon at the right of the address bar.</li></ol>`;
+  const m = openModal(`
+    <div class="modal-head">${icon("mobile")}<h2>${isStandalone() ? "App and notifications" : "Get the app on your phone"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body">
+      ${isStandalone() ? `<p class="small muted">You're using the installed app. Updates arrive automatically.</p>` : `${steps}
+      ${installPrompt ? `<button class="btn primary" id="install-btn">${icon("mobile")} Install app</button>` : ""}
+      <p class="small muted">Link to share: <b>${esc(location.origin + location.pathname)}</b></p>`}
+      <div id="push-status" style="margin-top:14px"></div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Close</button></div>`, "medium");
+  const ib = $("#install-btn", m.el);
+  if (ib) ib.addEventListener("click", async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; m.close(); });
+  renderPushControls();
+}
 
 function refreshView() {
   if (state.view === "admin") updateAdmin();
@@ -841,6 +956,12 @@ function updateEmployeeFiles() {
 // ---------------------------------------------------------------------
 function renderAdmin() {
   state.view = "admin";
+  const want = new URLSearchParams(location.search).get("tab");
+  if (want) {
+    if (want === "receivables") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" }); state.tab = "logbook"; }
+    else if (["months", "all", "mine", "logbook", "directory", "employees", "trash"].includes(want)) state.tab = want;
+    history.replaceState(null, "", location.pathname);
+  }
   appEl.innerHTML = `${topbar()}
   <main class="page">
     <div class="page-head"><div><h1>Administrator dashboard</h1><p>Every employee submission in one place, organized by month. New uploads appear automatically.</p></div></div>

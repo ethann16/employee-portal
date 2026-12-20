@@ -173,6 +173,14 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 - **Add another admin**: Employees tab → **Make admin**.
 - **Upload your own files as admin**: the **My files** tab works exactly like the employee upload page.
 
+## 5b. Phone app and notifications
+
+- **Install on a phone:** open the portal link. iPhone: Safari → Share → **Add to Home Screen**. Android: Chrome → ⋮ → **Install app**. It gets its own icon and opens full screen. The **Get the app** / bell button in the top bar shows these steps.
+- **Turn on notifications (administrators):** open the installed app, tap the bell, then **Turn on notifications** and allow them. Use **Send a test** to check. Do this on each phone or computer you want alerts on. On iPhone this needs iOS 16.4 or newer and must be done from the installed app.
+- **What you're notified about:** new uploads and new versions, new people waiting for approval, and a daily 8:00 AM summary of overdue unpaid invoices, purchase orders and deliveries.
+- **Updates:** the app always loads the latest version when online, so changes pushed to GitHub reach every phone automatically. No reinstall needed.
+- **How it works:** `supabase/003_notifications.sql` queues notifications from database triggers and a daily `pg_cron` job; the `send-notifications` Edge Function (`supabase/functions/send-notifications/index.ts`, deployed with *Verify JWT* off) sends them with web push. Its keys are created automatically on first use and stored in the private `push_config` table.
+
 ## 6. Files in this project
 
 ```
@@ -182,6 +190,9 @@ js/config.js                       your Supabase URL + public key (edit this)
 js/app.js                          all app logic: sign-in, uploads, dashboard, live updates
 supabase/schema.sql                database tables, security rules, storage bucket, realtime (full setup)
 supabase/002_months_and_logbook.sql  update for months, folders, the logbook and the directory (only needed if you ran an older schema.sql)
+supabase/003_notifications.sql     phone notifications: subscriptions, outbox, triggers, daily reminder
+supabase/functions/send-notifications/index.ts   Edge Function that sends the notifications
+manifest.webmanifest, sw.js, icons/   make the site installable as a phone app
 privacy.html                       privacy policy shown on the Google sign-in screen
 .github/workflows/keep-supabase-awake.yml   keeps the free project from pausing
 ```
