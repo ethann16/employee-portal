@@ -5,8 +5,8 @@
 //  hiding this key. NEVER put the "service_role" / "secret" key here.
 // =====================================================================
 
-export const SUPABASE_URL = "https://YOUR-PROJECT-ID.supabase.co";
-export const SUPABASE_ANON_KEY = "YOUR-PUBLISHABLE-OR-ANON-KEY";
+export const SUPABASE_URL = "https://eomstklegvljsbncvpdx.supabase.co";
+export const SUPABASE_ANON_KEY = "sb_publishable_oOWWnScSgNcClpKJHZlh3A_w8UZJ93z";
 
 // Shown in the page header and sign-in screen.
 export const COMPANY_NAME = "IMES Enterprises";
