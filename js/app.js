@@ -20,6 +20,19 @@ const STATUSES = {
 };
 
 const appEl = document.getElementById("app");
+
+// On phones, tables show as cards; each cell gets its column name as a label.
+function labelTables() {
+  document.querySelectorAll("table.data").forEach((t) => {
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.childNodes[0]?.textContent?.trim() || "");
+    t.querySelectorAll("tbody tr:not(.group)").forEach((tr) => {
+      [...tr.children].forEach((td, i) => { if (!td.hasAttribute("data-label")) td.setAttribute("data-label", heads[i] || ""); });
+    });
+  });
+}
+let labelQueued = false;
+new MutationObserver(() => { if (!labelQueued) { labelQueued = true; requestAnimationFrame(() => { labelQueued = false; labelTables(); }); } })
+  .observe(document.body, { childList: true, subtree: true });
 document.title = COMPANY_NAME;
 
 const configured = !SUPABASE_URL.includes("YOUR-PROJECT") && !SUPABASE_ANON_KEY.startsWith("YOUR-");
@@ -122,6 +135,10 @@ const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  files: '<path d="M8 3h7l4 4v11a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M15 3v4h4"/><path d="M4 7v13a1 1 0 0 0 1 1h10"/>',
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  contacts: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17a4.5 4.5 0 0 1 9 0"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
 };
@@ -767,8 +784,8 @@ function renderEmployee() {
 }
 
 function renderEmployeeTabs() {
-  const tab = (k, l, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${l} <span class="count">${n}</span></button>`;
-  $("#emp-tabs").innerHTML = tab("files", "My files", myDocs().length) + tab("logbook", "Agency logbook", state.logbook.length) + tab("directory", "Directory", state.contacts.length);
+  const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span> <span class="count">${n}</span></button>`;
+  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length);
 }
 
 function renderEmployeeTab() {
@@ -786,7 +803,7 @@ function renderMyFilesPanel(body) {
       <div class="card-body">
         <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Choose files to upload">
           <div class="big-icon">${icon("upload")}</div>
-          <h3>Drag files here, or click to choose</h3>
+          <h3><span class="desk-only">Drag files here, or click to choose</span><span class="phone-only">Tap to choose files or photos</span></h3>
           <p>Then choose the month and folder for each file before sending.</p>
         </div>
         <input type="file" id="picker" multiple hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
@@ -985,6 +1002,7 @@ function renderAdmin() {
     state.tab = "logbook"; renderAdminTab();
   });
   $("#tabs").addEventListener("click", (e) => {
+    if (e.target.closest("[data-more]")) return openMoreSheet();
     const b = e.target.closest("[data-tab]");
     if (b && b.dataset.tab !== state.tab) { state.tab = b.dataset.tab; renderAdminTab(); }
   });
@@ -1024,9 +1042,32 @@ function renderTabs() {
   const pending = state.profiles.filter((p) => p.status === "pending").length;
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
-  const tab = (key, label, count, alert = false) => `<button class="tab ${state.tab === key ? "active" : ""}" data-tab="${key}">${label}${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
-  $("#tabs").innerHTML = tab("months", "Months", null) + tab("all", "All files", active) + tab("mine", "My files", myDocs().length) + tab("logbook", "Agency logbook", state.logbook.length)
-    + tab("directory", "Directory", state.contacts.length) + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
+  const tab = (key, ic, label, short, count, alert = false, extra = "") => `<button class="tab ${extra} ${state.tab === key ? "active" : ""}" data-tab="${key}">${icon(ic)}<span class="tab-label" data-short="${short}">${label}</span>${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
+  const secondaryActive = ["directory", "employees", "trash"].includes(state.tab);
+  $("#tabs").innerHTML = tab("months", "calendar", "Months", "Months", null) + tab("all", "files", "All files", "All files", active) + tab("mine", "upload", "My files", "Upload", myDocs().length)
+    + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length)
+    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary")
+    + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${pending ? `<span class="count alert">${pending}</span>` : ""}</button>`;
+}
+
+function openMoreSheet() {
+  const pending = state.profiles.filter((p) => p.status === "pending").length;
+  const item = (key, ic, label, sub) => `<button class="sheet-item ${state.tab === key ? "active" : ""}" data-go="${key}">${icon(ic)}<div><div class="sheet-title">${label}</div><div class="small muted">${sub}</div></div></button>`;
+  const m = openModal(`
+    <div class="modal-head"><h2>More</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body sheet-list">
+      ${item("directory", "contacts", "Directory", `${state.contacts.length} agencies, schools and suppliers`)}
+      ${item("employees", "users", "Employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people`)}
+      ${item("trash", "trash", "Trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`)}
+      <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app and turn on notifications</div></div></button>
+    </div>`);
+  m.el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-go]");
+    if (!b) return;
+    m.close();
+    if (b.dataset.go === "app") return openAppDialog();
+    state.tab = b.dataset.go; renderAdminTab(); window.scrollTo(0, 0);
+  });
 }
 
 function renderAdminTab() {
