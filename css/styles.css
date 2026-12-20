@@ -496,3 +496,11 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14
 .brand-logo img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .section-mini { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #8a6d2b; margin: 4px 0 10px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .bid-fields[hidden] { display: none; }
+.imp-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+.imp-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.imp-map .select { width: 100%; }
+.imp-paste { margin-top: 14px; font-size: 14px; }
+.imp-paste summary { cursor: pointer; color: var(--blue); }
+.imp-paste textarea { width: 100%; margin-top: 8px; }
+#imp-drop .spinner { margin: 0 auto 10px; }
+@media (max-width: 720px) { .imp-map { grid-template-columns: 1fr 1fr; } }

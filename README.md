@@ -176,6 +176,9 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 ## 5a. PhilGEPS tools
 
 - **Bid tracker:** choose type *Bid* or *Quotation* in the logbook to fill in the PhilGEPS reference number, ABC (approved budget), your bid price, bid security, pre-bid conference, submission deadline and bid opening. The **Open bids** button lists them by the next date. Administrators get an 8:00 AM phone reminder up to 3 days before each date.
+- **Import:** in the Logbook, press **Import**.
+  - *Excel or CSV:* every row becomes an entry. The portal finds the header row and matches your columns (Date, Supplier, PO No., Particulars, Amount, and so on). It skips TOTAL rows. You can change any match and see a preview before adding. A sheet named after a type (for example "Collections") uses that type.
+  - *PhilGEPS bid notice:* drop the printable Bid Notice Abstract PDF, or paste the notice text from the PhilGEPS website. A new Bid or Quotation entry opens with the reference number, agency, area, solicitation number, title, ABC, deadline, pre-bid, opening and contact filled in. Check the entry, then press Add entry. Scanned PDFs (pictures with no text) can't be read; paste the text instead.
 - **Tax withheld:** government buyers usually withhold tax before paying. Enter it in *Tax withheld by buyer* so the balance comes out right. Totals appear on the Collected card (useful for BIR Form 2307).
 - **Permits and certificates:** under More → Permits. Add each eligibility document with its expiry date and, optionally, the scanned copy. Reminders go out 30, 14, 7, 3 and 1 days before expiry, and every Monday once expired.
 - **Backups:** More → **Download a backup** (or *Back up* on the storage card) saves one zip with every file version and all lists as Excel-ready CSV files. Do it weekly; the free plan keeps no backups.
@@ -196,6 +199,7 @@ index.html                         the website page
 css/styles.css                     look and layout
 js/config.js                       your Supabase URL + public key (edit this)
 js/app.js                          all app logic: sign-in, uploads, dashboard, live updates
+vendor/pdfjs/                      PDF reader (Mozilla pdf.js) used to read PhilGEPS bid notices
 supabase/schema.sql                database tables, security rules, storage bucket, realtime (full setup)
 supabase/002_months_and_logbook.sql  update for months, folders, the logbook and the directory (only needed if you ran an older schema.sql)
 supabase/004_philgeps.sql          bid dates, withheld tax, permits and their reminders

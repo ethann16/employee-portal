@@ -1349,6 +1349,7 @@ function renderLogbookPanel(body) {
         <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, supplier, city, number, reference" value="${esc(f.q)}"></label>
         <div style="display:flex;gap:8px">
           <button class="btn" id="lb-all">All months</button>
+          <button class="btn" id="lb-import">${icon("upload")} Import</button>
           <button class="btn" id="lb-export">${icon("csv")} Export</button>
           <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
         </div>
@@ -1370,6 +1371,7 @@ function renderLogbookPanel(body) {
   $("#lb-all").addEventListener("click", () => { f.month = ""; $("#lb-month").value = ""; updateLogbook(); });
   $("#lb-add").addEventListener("click", () => openLogbookForm());
   $("#lb-export").addEventListener("click", exportLogbookCsv);
+  $("#lb-import").addEventListener("click", openImportDialog);
   $("#lb-table").addEventListener("click", onLogbookAction);
   updateLogbook();
 }
@@ -1476,8 +1478,8 @@ function suggestions(field, kind) {
   return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 500).map((v) => `<option value="${esc(v)}">`).join("");
 }
 
-function openLogbookForm(entry = null, copyFrom = null) {
-  const base = copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, amount_withheld: null, prebid_at: null, deadline_at: null, opening_at: null, status: "Open" } : null;
+function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
+  const base = prefill ? prefill : copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, amount_withheld: null, prebid_at: null, deadline_at: null, opening_at: null, status: "Open" } : null;
   const e = entry || base || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
   const v = (k) => esc(e[k] ?? "");
   const m = openModal(`
@@ -1592,6 +1594,281 @@ function logbookCsv(list) {
 function exportLogbookCsv() {
   downloadCsv(...logbookCsv(filteredLogbook()),
     "agency-logbook");
+}
+
+// ---------------------------------------------------------------------
+// Import into the logbook: Excel/CSV lists, or a PhilGEPS bid notice
+// ---------------------------------------------------------------------
+const IMPORT_FIELDS = [
+  ["entry_date", "Date", ["date", "entry date", "transaction date", "date published", "po date", "invoice date", "or date"]],
+  ["entry_type", "Type", ["type", "entry type", "transaction type", "category of entry"]],
+  ["agency", "Agency / customer", ["agency", "customer", "client", "procuring entity", "buyer", "office", "client agency", "sold to"]],
+  ["school", "School", ["school", "school name", "beneficiary school"]],
+  ["supplier", "Supplier", ["supplier", "vendor", "seller", "bought from", "supplier name"]],
+  ["city", "City", ["city", "municipality", "location", "area", "area of delivery", "address", "province"]],
+  ["contact_number", "Contact number", ["contact", "contact number", "contact no", "phone", "mobile", "tel", "telephone"]],
+  ["reference_no", "Reference / PO / OR no.", ["reference", "ref", "ref no", "po", "po no", "po number", "or", "or no", "invoice", "invoice no", "si no", "dr no", "solicitation number"]],
+  ["philgeps_ref", "PhilGEPS ref", ["philgeps", "philgeps ref", "philgeps reference", "reference number", "bid reference", "ref number"]],
+  ["description", "Description", ["description", "item", "items", "particulars", "title", "project", "project name", "details", "item description"]],
+  ["amount", "Amount", ["amount", "total", "total amount", "net amount", "price", "cost", "grand total", "amount php"]],
+  ["amount_paid", "Paid", ["paid", "amount paid", "payment", "collected"]],
+  ["amount_withheld", "Tax withheld", ["withheld", "tax withheld", "ewt", "withholding", "withholding tax", "vat withheld"]],
+  ["due_date", "Due date", ["due", "due date", "payment due", "terms date"]],
+  ["abc", "ABC", ["abc", "approved budget", "approved budget for the contract", "budget"]],
+  ["bid_price", "Bid price", ["bid price", "bid amount", "our bid", "offer", "quoted price", "quotation amount"]],
+  ["bid_security", "Bid security", ["bid security", "bid bond", "security"]],
+  ["deadline_at", "Submission deadline", ["deadline", "closing", "closing date", "closing date time", "submission", "submission deadline", "bid submission"]],
+  ["opening_at", "Bid opening", ["opening", "bid opening", "opening date"]],
+  ["prebid_at", "Pre-bid", ["pre-bid", "prebid", "pre bid", "pre-bid conference"]],
+  ["status", "Status", ["status", "remarks status", "bid status"]],
+  ["notes", "Notes", ["notes", "remarks", "comment", "comments", "note", "memo"]],
+];
+const NUM_FIELDS = ["amount", "amount_paid", "amount_withheld", "abc", "bid_price", "bid_security"];
+const DATE_FIELDS = ["entry_date", "due_date"];
+const DATETIME_FIELDS = ["deadline_at", "opening_at", "prebid_at"];
+const normHead = (h) => String(h ?? "").toLowerCase().replace(/[₱().:#/_\-]+/g, " ").replace(/\s+/g, " ").trim();
+
+function parseNumber(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
+  const s = String(v).replace(/php|₱|p(?=\s*\d)|,|\s/gi, "");
+  const n = parseFloat(s.replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+function parseDateAny(v, dayFirst = false) {
+  if (v == null || v === "") return null;
+  if (v instanceof Date && !isNaN(v)) return v;
+  if (typeof v === "number" && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000));   // Excel serial date
+  const s = String(v).trim().replace(/\s+/g, " ").replace(/\b([ap])\.\s?m\.?/gi, "$1m").replace(/\bnn\b|\bnoon\b/gi, "12:00 pm");
+  let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:,?\s+(\d{1,2}):(\d{2})\s*(am|pm)?)?/i);
+  if (m) {
+    let [, a1, a2, y, hh, mi, ap] = m; y = +y < 100 ? 2000 + +y : +y;
+    let [mo, d] = dayFirst ? [a2, a1] : [a1, a2];
+    if (+mo > 12 && +d <= 12) [mo, d] = [d, mo];
+    let h = hh ? +hh : 0;
+    if (ap) h = (h % 12) + (/pm/i.test(ap) ? 12 : 0);
+    return new Date(y, +mo - 1, +d, h, mi ? +mi : 0);
+  }
+  const t = Date.parse(s.replace(/(\d)(st|nd|rd|th)\b/gi, "$1").replace(/,/g, " ").replace(/\s*\/\s*/g, " ").replace(/\s+/g, " "));
+  return isNaN(t) ? null : new Date(t);
+}
+const dayString = (d) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null);
+const matchOption = (v, list) => list.find((x) => x.toLowerCase() === String(v || "").trim().toLowerCase()) || list.find((x) => String(v || "").toLowerCase().includes(x.toLowerCase())) || null;
+
+function openImportDialog() {
+  const m = openModal(`
+    <div class="modal-head">${icon("upload")}<h2>Import into the logbook</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body" id="imp-body">
+      <div class="dropzone" id="imp-drop" tabindex="0" role="button">
+        <div class="big-icon">${icon("upload")}</div>
+        <h3><span class="desk-only">Drop a file here, or click to choose</span><span class="phone-only">Tap to choose a file</span></h3>
+        <p><b>Excel or CSV:</b> every row becomes a logbook entry. <b>PhilGEPS bid notice (PDF):</b> fills in a new bid for you to check.</p>
+      </div>
+      <input type="file" id="imp-file" hidden accept=".xlsx,.xls,.xlsm,.csv,.pdf">
+      <details class="imp-paste"><summary>Or paste the bid notice text from the PhilGEPS website</summary>
+        <textarea class="input" id="imp-text" rows="6" placeholder="Open the bid notice on PhilGEPS, select all the text, copy, and paste it here."></textarea>
+        <button class="btn" id="imp-text-go" style="margin-top:8px">Read this text</button>
+      </details>
+    </div>
+    <div class="modal-foot" id="imp-foot"><button class="btn" data-close>Cancel</button></div>`, "wide");
+  const drop = $("#imp-drop", m.el), input = $("#imp-file", m.el);
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  const handle = async (file) => {
+    if (!file) return;
+    const ext = extOf(file.name);
+    drop.innerHTML = `<div class="spinner"></div><p>Reading ${esc(file.name)}…</p>`;
+    try {
+      if (ext === "pdf") { const text = await pdfText(file); m.close(); return openBidFromText(text, file.name); }
+      if (!["xlsx", "xls", "xlsm", "csv"].includes(ext)) throw new Error("Choose an Excel, CSV or PDF file.");
+      await showSheetImport(m, file);
+    } catch (e) {
+      toast(e.message || String(e), "error");
+      m.close();
+    }
+  };
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); handle(e.dataTransfer.files[0]); });
+  input.addEventListener("change", () => handle(input.files[0]));
+  $("#imp-text-go", m.el).addEventListener("click", () => { const t = $("#imp-text", m.el).value; if (!t.trim()) return; m.close(); openBidFromText(t, "pasted text"); });
+}
+
+async function pdfText(file) {
+  const pdfjs = await import(new URL("vendor/pdfjs/pdf.min.mjs", location.href).href);
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", location.href).href;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  let out = "";
+  for (let p = 1; p <= Math.min(doc.numPages, 15); p++) {
+    const page = await doc.getPage(p);
+    const tc = await page.getTextContent();
+    let lastY = null;
+    for (const it of tc.items) {
+      const y = it.transform ? Math.round(it.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) out += "\n"; else if (out && !out.endsWith("\n")) out += " ";
+      out += it.str; lastY = y;
+    }
+    out += "\n";
+  }
+  if (out.replace(/\s/g, "").length < 40) throw new Error("This PDF has no readable text (it may be a scan or photo). Fill in the entry by hand, or paste the text from the PhilGEPS website.");
+  return out;
+}
+
+// Pull bid details out of a PhilGEPS bid notice (printable PDF or text copied from the website).
+const BN_LABELS = ["Reference Number", "Procuring Entity", "Title", "Area of Delivery", "Solicitation Number:", "Trade Agreement:", "Procurement Mode:",
+  "Classification:", "Category:", "Approved Budget for the Contract:", "Delivery Period:", "Client Agency:", "Contact Person:", "Status", "Associated Components",
+  "Bid Supplements", "Document Request List", "Date Published", "Last Updated / Time", "Closing Date / Time", "Description"];
+const flexLabel = (l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+").replace(/\\\//g, "\\s*/\\s*");
+const DATE_RX = String.raw`(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{4})(?:[\s,@at]*?(\d{1,2}:\d{2}\s*(?:[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?|noon))?`;
+
+function parseBidNotice(raw) {
+  const flat = raw.replace(/\s+/g, " ").trim();
+  const descAt = flat.search(/\bDescription\b/);
+  const head = descAt > 0 ? flat.slice(0, descAt + 11) : flat.slice(0, 2500);
+  const body = descAt > 0 ? flat.slice(descAt) : flat;
+  const field = (label) => {
+    const re = new RegExp(flexLabel(label) + "\\s*:?\\s*", "i");
+    const mm = re.exec(head);
+    if (!mm) return "";
+    const start = mm.index + mm[0].length;
+    let end = head.length;
+    for (const other of BN_LABELS) {
+      if (other === label) continue;
+      const r2 = new RegExp("\\s" + flexLabel(other), "ig"); r2.lastIndex = start;
+      const m2 = r2.exec(head);
+      if (m2 && m2.index >= start && m2.index < end) end = m2.index;
+    }
+    return head.slice(start, end).trim();
+  };
+  const when = (dateStr, timeStr, dayFirst = true) => { const d = parseDateAny(`${dateStr}${timeStr ? " " + timeStr : ""}`, dayFirst); return d && !isNaN(d) ? d.toISOString() : null; };
+  const findIn = (labelRx) => {
+    const re = new RegExp(labelRx + String.raw`[^0-9A-Za-z]{0,3}(?:[^.]{0,140}?)` + DATE_RX, "i");
+    const mm = body.match(re) || flat.match(re);
+    return mm ? when(mm[1], mm[2]) : null;
+  };
+  const ref = (field("Reference Number").match(/\d{5,}/) || flat.match(/Reference\s+Number\s*:?\s*(\d{5,})/i) || [])[0]?.match(/\d{5,}/)?.[0] || "";
+  const abc = parseNumber((field("Approved Budget for the Contract:").match(/[\d,]+(?:\.\d+)?/) || [])[0]);
+  const closing = field("Closing Date / Time");
+  const mode = field("Procurement Mode:");
+  const title = field("Title");
+  const contact = field("Contact Person:");
+  const phone = (contact.match(/(?<![\d])(?:\+?63|0)[\d\- ]{7,14}\d(?:\s*(?:ext\.?|local)\s*\d+)?/i) || [])[0] || "";
+  const isRfq = /quotation|rfq|small value|shopping/i.test(mode) || /request for quotation/i.test(head.slice(0, 120));
+  return {
+    entry_type: isRfq ? "Quotation" : "Bid",
+    philgeps_ref: ref,
+    agency: field("Procuring Entity").slice(0, 200),
+    city: field("Area of Delivery").slice(0, 120),
+    reference_no: field("Solicitation Number:").slice(0, 120),
+    description: title.slice(0, 500),
+    abc,
+    deadline_at: (closing && when(...(closing.match(/(\d{1,2}\/\d{1,2}\/\d{4})\s*(\d{1,2}:\d{2}\s*(?:AM|PM)?)?/i) || [null, closing, ""]).slice(1))) || findIn(String.raw`(?:deadline|submission|closing)`),
+    prebid_at: findIn(String.raw`pre-?\s?bid\s+conference`),
+    opening_at: findIn(String.raw`(?:bid\s+opening|opening\s+of\s+(?:bids|quotations|proposals))`),
+    contact_number: phone.trim().slice(0, 60),
+    notes: [mode && `Mode: ${mode}`, field("Delivery Period:") && `Delivery period: ${field("Delivery Period:")}`, field("Category:") && `Category: ${field("Category:")}`, contact && `Contact: ${contact.slice(0, 160)}`].filter(Boolean).join(" · ").slice(0, 1000) || null,
+    status: "Open",
+    entry_date: localDay(new Date().toISOString()),
+  };
+}
+
+function openBidFromText(text, source) {
+  const bid = parseBidNotice(text);
+  const found = ["philgeps_ref", "agency", "description", "abc", "deadline_at", "prebid_at", "opening_at", "city"].filter((k) => bid[k]).length;
+  if (!found) toast(`Couldn't find bid details in ${source}. Fill in the entry by hand.`, "error");
+  else toast(`Read ${found} detail${found === 1 ? "" : "s"} from ${source}. Check them, then press Add entry.`, "success");
+  openLogbookForm(null, null, bid);
+}
+
+async function showSheetImport(m, file) {
+  const XLSX = await import(SHEETJS_URL);
+  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
+  const body = $("#imp-body", m.el), foot = $("#imp-foot", m.el);
+  const st = { sheet: wb.SheetNames[0], headerRow: 0, map: {}, type: state.lbFilters.type || "Procurement", rows: [] };
+  st.baseType = st.type;
+
+  const loadSheet = () => {
+    const all = XLSX.utils.sheet_to_json(wb.Sheets[st.sheet], { header: 1, raw: true, defval: "", blankrows: false });
+    // Header row = the first of the top 15 rows that names the most known columns.
+    let best = 0, bestScore = -1;
+    all.slice(0, 15).forEach((r, i) => {
+      const score = r.filter((c) => { const h = normHead(c); return h && IMPORT_FIELDS.some(([, , syn]) => syn.includes(h)); }).length;
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    st.headerRow = best;
+    // A sheet named "Collections", "Bids", "POs"... sets the default type.
+    const sn = st.sheet.toLowerCase();
+    const fromName = LB_TYPES.find((t) => sn.includes(t.toLowerCase())) || (/\bpo'?s?\b/.test(sn) ? "Purchase Order" : /\b(dr|deliver)/.test(sn) ? "Delivery" : /expens|receipt/.test(sn) ? "Expense" : /rfq/.test(sn) ? "Quotation" : null);
+    st.type = fromName || st.baseType;
+    st.headers = (all[best] || []).map((h, i) => String(h || "").trim() || `Column ${i + 1}`);
+    st.rows = all.slice(best + 1).filter((r) => r.some((c) => String(c).trim() !== "") && !r.some((c) => /^\s*(sub-?\s?total|grand\s+total|total)\s*:?\s*$/i.test(String(c))));
+    st.map = {};
+    const used = new Set();
+    for (const [key, , syn] of IMPORT_FIELDS) {
+      let idx = st.headers.findIndex((h, i) => !used.has(i) && syn.includes(normHead(h)));
+      if (idx < 0) idx = st.headers.findIndex((h, i) => !used.has(i) && syn.some((s) => s.length > 3 && normHead(h).includes(s)));
+      if (idx >= 0) { st.map[key] = idx; used.add(idx); }
+    }
+  };
+
+  const toRecord = (r) => {
+    const get = (k) => (st.map[k] == null ? "" : r[st.map[k]]);
+    const rec = { entry_type: matchOption(get("entry_type"), LB_TYPES) || st.type, status: matchOption(get("status"), LB_STATUSES) || "Open" };
+    for (const k of ["agency", "school", "supplier", "city", "contact_number", "reference_no", "philgeps_ref", "description"]) rec[k] = String(get(k) ?? "").trim().slice(0, k === "description" ? 500 : 200);
+    rec.notes = String(get("notes") ?? "").trim().slice(0, 1000) || null;
+    for (const k of NUM_FIELDS) rec[k] = parseNumber(get(k));
+    for (const k of DATE_FIELDS) rec[k] = dayString(parseDateAny(get(k)));
+    for (const k of DATETIME_FIELDS) { const d = parseDateAny(get(k)); rec[k] = d ? d.toISOString() : null; }
+    rec.entry_date = rec.entry_date || localDay(new Date().toISOString());
+    return rec;
+  };
+
+  const render = () => {
+    const recs = st.rows.map(toRecord);
+    const useful = recs.filter((r) => r.agency || r.supplier || r.school || r.description || r.amount != null || r.reference_no || r.philgeps_ref);
+    st.records = useful;
+    const colOpts = (key) => `<option value="">(skip)</option>${st.headers.map((h, i) => `<option value="${i}" ${st.map[key] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}`;
+    body.innerHTML = `
+      <div class="imp-top">
+        <div><b>${esc(file.name)}</b> <span class="muted small">· ${st.rows.length} rows found${wb.SheetNames.length > 1 ? "" : ""}</span></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          ${wb.SheetNames.length > 1 ? `<label class="field">Sheet<select class="select" id="imp-sheet">${wb.SheetNames.map((n) => `<option ${n === st.sheet ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
+          <label class="field">Type for rows without one<select class="select" id="imp-type">${LB_TYPES.map((t) => `<option ${t === st.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        </div>
+      </div>
+      <div class="section-mini">Preview (first 5 of ${useful.length} entries to add)</div>
+      <div class="table-wrap"><table class="data logbook"><thead><tr><th>Date</th><th>Type</th><th>Agency</th><th>Supplier</th><th>Reference</th><th>Description</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+        ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td>${esc(r.status)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
+      </tbody></table></div>
+      <div class="section-mini">Match your columns to the logbook</div>
+      <div class="imp-map">${IMPORT_FIELDS.map(([k, label]) => `<label class="field"><span>${esc(label)}</span><select class="select" data-map="${k}">${colOpts(k)}</select></label>`).join("")}</div>`;
+    foot.innerHTML = `<button class="btn" data-close>Cancel</button><button class="btn primary" id="imp-go" ${useful.length ? "" : "disabled"}>${icon("plus")} Add ${useful.length} entr${useful.length === 1 ? "y" : "ies"}</button>`;
+    $("#imp-sheet", m.el)?.addEventListener("change", (e) => { st.sheet = e.target.value; loadSheet(); render(); });
+    $("#imp-type", m.el).addEventListener("change", (e) => { st.type = st.baseType = e.target.value; render(); });
+    body.querySelectorAll("[data-map]").forEach((s) => s.addEventListener("change", () => { const v = s.value; if (v === "") delete st.map[s.dataset.map]; else st.map[s.dataset.map] = +v; render(); }));
+    $("#imp-go", m.el).addEventListener("click", doImport);
+  };
+
+  const doImport = async () => {
+    const btn = $("#imp-go", m.el); btn.disabled = true;
+    const list = st.records.map((r) => ({ ...r, created_by: state.profile.id }));
+    let added = 0;
+    for (let i = 0; i < list.length; i += 200) {
+      btn.textContent = `Adding… ${added} of ${list.length}`;
+      const { error } = await sb.from("logbook_entries").insert(list.slice(i, i + 200));
+      if (error) { toast(`Stopped after ${added} entries: ${error.message}`, "error"); btn.disabled = false; break; }
+      added += Math.min(200, list.length - i);
+    }
+    if (added) {
+      m.close();
+      toast(`Added ${added} logbook entr${added === 1 ? "y" : "ies"} from ${file.name}`, "success");
+      Object.assign(state.lbFilters, { month: "", view: "" });
+      await loadData(); refreshView();
+    }
+  };
+
+  loadSheet();
+  render();
 }
 
 // ---------------------------------------------------------------------
