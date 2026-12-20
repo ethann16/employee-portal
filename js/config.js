@@ -10,3 +10,10 @@ export const SUPABASE_ANON_KEY = "sb_publishable_oOWWnScSgNcClpKJHZlh3A_w8UZJ93z
 
 // Shown in the page header and sign-in screen.
 export const COMPANY_NAME = "IMES Enterprises";
+
+// Folders shown inside each month. Rename, reorder or add as you like;
+// employees pick one of these when they upload.
+export const CATEGORIES = ["Computations", "Deliveries", "Schools", "Collections", "Procurements", "Bids", "Other"];
+
+// Currency used in the agency logbook (ISO code, e.g. PHP, USD).
+export const CURRENCY = "PHP";

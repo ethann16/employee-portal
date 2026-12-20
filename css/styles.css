@@ -274,3 +274,67 @@ table.sheet tbody th { position: sticky; left: 0; background: #f6f8fa; color: va
   .stat { padding: 12px 14px; }
   .stat .value { font-size: 21px; }
 }
+
+/* ---------- Months view ---------- */
+.crumbs { display: flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 650; }
+.crumb { border: none; background: none; padding: 4px 8px; border-radius: 7px; cursor: pointer; font-weight: 650; font-size: 16px; color: var(--blue); }
+.crumb:hover { background: #eef2f6; }
+.crumb.current { color: var(--text); cursor: default; }
+.crumb.current:hover { background: none; }
+.crumbs .sep { color: var(--faint); }
+.crumbs .icon-btn { font-size: 20px; line-height: 1; }
+.month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; padding: 18px; }
+.month-card {
+  text-align: left; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer;
+  display: grid; gap: 6px; min-height: 112px; align-content: start; transition: border-color .12s, box-shadow .12s, transform .12s;
+}
+.month-card:hover { border-color: var(--brand); box-shadow: 0 4px 14px rgba(16,24,40,.08); transform: translateY(-1px); }
+.month-card.now { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.month-card.now .month-name::after { content: "This month"; margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--brand); background: var(--brand-soft); padding: 2px 7px; border-radius: 999px; vertical-align: 2px; }
+.month-card.empty-month { background: #fbfcfd; }
+.month-card.empty-month .month-name { color: var(--muted); }
+.month-name { font-size: 16px; font-weight: 650; }
+.month-count { font-size: 12.5px; color: var(--muted); }
+.month-count b { color: var(--text); font-size: 14px; }
+.month-cats { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; padding: 18px; border-bottom: 1px solid var(--border); }
+.cat-card { display: flex; gap: 12px; align-items: center; text-align: left; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color .12s, box-shadow .12s; }
+.cat-card:hover { border-color: currentColor; box-shadow: 0 4px 14px rgba(16,24,40,.08); }
+.cat-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none; background: currentColor; }
+.cat-icon svg.i { width: 20px; height: 20px; color: #fff; }
+.cat-name { font-weight: 650; color: var(--text); }
+.cat-card .small { color: var(--muted); }
+.logbook-card { color: #0f766e; border-style: dashed; }
+.section-label { padding: 14px 18px 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cat-chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.cat-0 { color: #1d6f42; } .cat-chip.cat-0 { background: #e7f3ec; }
+.cat-1 { color: #2563eb; } .cat-chip.cat-1 { background: #e8efff; }
+.cat-2 { color: #b45309; } .cat-chip.cat-2 { background: #fdf3e1; }
+.cat-3 { color: #0f766e; } .cat-chip.cat-3 { background: #e0f4f1; }
+.cat-4 { color: #6d28d9; } .cat-chip.cat-4 { background: #f1ebfe; }
+.cat-5 { color: #be185d; } .cat-chip.cat-5 { background: #fde8f1; }
+.cat-6 { color: #475569; } .cat-chip.cat-6 { background: #eef2f6; }
+.cat-7 { color: #a16207; } .cat-chip.cat-7 { background: #fdf6d8; }
+
+/* ---------- Logbook & forms ---------- */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form-grid .span2 { grid-column: span 2; }
+.form-grid .input, .form-grid .select { width: 100%; }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 550; }
+table.data td.num, table.data th.num { text-align: right; }
+table.logbook td { font-size: 13px; }
+.lb-Collection { background: var(--brand-soft); color: var(--brand); }
+.lb-Procurement { background: var(--blue-soft); color: var(--blue); }
+.lb-Bid { background: var(--violet-soft); color: var(--violet); }
+.lb-Delivery { background: var(--amber-soft); color: var(--amber); }
+.lb-Other, .lbs-Cancelled { background: #eef2f6; color: var(--muted); }
+.lbs-Open { background: var(--blue-soft); color: var(--blue); }
+.lbs-Pending { background: var(--amber-soft); color: var(--amber); }
+.lbs-Completed { background: var(--brand-soft); color: var(--brand); }
+@media (max-width: 720px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .form-grid .span2 { grid-column: auto; }
+  .month-grid, .cat-grid { grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; }
+}
+table.logbook td:nth-child(3), table.logbook td:nth-child(4) { min-width: 150px; }
+table.logbook td:nth-child(8) { min-width: 180px; }

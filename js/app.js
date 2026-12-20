@@ -1,5 +1,5 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
-import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME } from "./config.js";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_NAME, CATEGORIES, CURRENCY } from "./config.js";
 
 // ---------------------------------------------------------------------
 // Constants
@@ -30,9 +30,16 @@ const state = {
   profile: null,
   docs: [],
   profiles: [],
+  logbook: [],
   view: null,
-  tab: "submissions",
-  filters: { q: "", employee: "", type: "", status: "", from: "", to: "" },
+  tab: "months",
+  empTab: "files",
+  myMonth: "",
+  monthNav: { year: new Date().getFullYear(), month: null, category: null },
+  lbFilters: { month: "", type: "", status: "", person: "", q: "" },
+  lastMonth: "",
+  lastCategory: "",
+  filters: { q: "", employee: "", type: "", status: "", from: "", to: "", month: "", category: "" },
   group: false,
   sort: { key: "uploaded", dir: -1 },
   queue: [],
@@ -108,6 +115,10 @@ const ICONS = {
   sheet: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
   csv: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 3v5h-5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ""}</svg>`;
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
@@ -215,6 +226,7 @@ function teardown() {
   state.live = false;
   state.profile = null;
   state.docs = [];
+  state.logbook = [];
   state.profiles = [];
   state.queue = [];
   state.view = null;
@@ -229,10 +241,12 @@ async function loadData() {
     .select("*, owner:profiles!documents_owner_id_fkey(id, full_name, email, avatar_url), versions:document_versions!document_versions_document_id_fkey(*)")
     .order("updated_at", { ascending: false });
   const isAdmin = state.profile?.role === "admin";
-  const [docsRes, profRes] = await Promise.all([
+  const [docsRes, profRes, lbRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
+    sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000),
   ]);
+  if (lbRes.error) console.error(lbRes.error); else state.logbook = lbRes.data || [];
   if (docsRes.error) { console.error(docsRes.error); toast(`Could not load files: ${docsRes.error.message}`, "error"); return; }
   state.docs = (docsRes.data || []).map((d) => {
     const versions = (d.versions || []).sort((a, b) => b.version - a.version);
@@ -255,6 +269,7 @@ function subscribeLive() {
   state.channel = sb
     .channel("portal-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "documents" }, () => scheduleRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "logbook_entries" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "document_versions" }, (p) => {
       const v = p.new;
       if (p.eventType === "INSERT" && v && v.owner_id !== state.profile?.id && state.profile?.role === "admin") {
@@ -459,52 +474,210 @@ function renderStatusScreen(status) {
 }
 
 // ---------------------------------------------------------------------
+// Months, categories and money helpers
+// ---------------------------------------------------------------------
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const LB_TYPES = ["Collection", "Procurement", "Bid", "Delivery", "Other"];
+const LB_STATUSES = ["Open", "Pending", "Completed", "Cancelled"];
+const thisMonthKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+const monthKeyOf = (dateStr) => (dateStr || "").slice(0, 7);
+const monthLabel = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1]} ${y}`; };
+const monthShort = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1].slice(0, 3)} ${y}`; };
+const money = (n) => (n == null || n === "" ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: CURRENCY }).format(+n));
+const allCategories = () => [...new Set([...CATEGORIES, ...state.docs.map((d) => d.category).filter(Boolean)])];
+const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 8}">${esc(c || "Other")}</span>`;
+const categoryOptions = (selected) => allCategories().map((c) => `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
+const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+
+// Shared document table (used by the Months view, All files and the employee page).
+function docTableHtml(rows, { admin = true, showMonth = true, showCategory = true, group = false } = {}) {
+  let lastOwner = null;
+  const cols = 4 + (admin ? 2 : 1) + (showMonth ? 1 : 0) + (showCategory ? 1 : 0);
+  const body = rows.map((d) => {
+    let groupRow = "";
+    if (group && admin && d.owner_id !== lastOwner) {
+      lastOwner = d.owner_id;
+      const n = rows.filter((r) => r.owner_id === d.owner_id).length;
+      groupRow = `<tr class="group"><td colspan="${cols}">${esc(d.owner?.full_name || d.owner?.email || "Unknown")} <span class="faint small" style="font-weight:500">· ${n} document${n === 1 ? "" : "s"}</span></td></tr>`;
+    }
+    const v = d.latest;
+    return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""}">
+      ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(d.owner?.email || "")}</div></div></div></td>` : ""}
+      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
+      ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
+      ${showCategory ? `<td>${catChip(d.category)}</td>` : ""}
+      <td><span class="vtag">v${d.latest_version}</span></td>
+      <td class="nowrap">${v ? `${fmtDate(v.uploaded_at)}<div class="small faint">${relTime(v.uploaded_at)}</div>` : ""}</td>
+      <td>${admin
+        ? `<select class="status-select" data-status="${d.id}" aria-label="Status">${Object.entries(STATUSES).map(([k, l]) => `<option value="${k}" ${k === d.status ? "selected" : ""}>${l}</option>`).join("")}</select>`
+        : badge(d.status, STATUSES[d.status])}</td>
+      <td class="actions">
+        <button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview" ${v ? "" : "disabled"}>${icon("eye")}</button>
+        ${admin ? `<button class="icon-btn" data-act="open" data-doc="${d.id}" title="Open in new tab" ${v ? "" : "disabled"}>${icon("external")}</button>` : ""}
+        <button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download" ${v ? "" : "disabled"}>${icon("download")}</button>
+        <button class="icon-btn" data-act="history" data-doc="${d.id}" title="Version history (${d.versions.length})">${icon("history")}</button>
+        <button class="icon-btn" data-act="move" data-doc="${d.id}" title="Change month or folder">${icon("folder")}</button>
+        ${admin ? `<button class="icon-btn danger" data-act="trash" data-doc="${d.id}" title="Move to trash">${icon("trash")}</button>` : `<button class="btn sm" data-act="new-version" data-doc="${d.id}">${icon("upload")} New version</button>`}
+      </td></tr>`;
+  }).join("");
+  const th = (key, label) => `<th class="sortable" data-sort="${key}">${label}${state.sort.key === key ? `<span class="arrow">${state.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`;
+  return `<table class="data"><thead><tr>
+    ${admin ? th("employee", "Employee") : ""}${th("title", "Document")}${showMonth ? th("month", "Month") : ""}${showCategory ? th("category", "Folder") : ""}${th("version", "Version")}${th("uploaded", "Uploaded")}${th("status", "Status")}<th></th>
+  </tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function sortDocs(rows) {
+  const { key, dir } = state.sort;
+  const val = (d) => ({
+    employee: (d.owner?.full_name || "").toLowerCase(),
+    title: d.title.toLowerCase(),
+    month: d.period_month || "",
+    category: (d.category || "").toLowerCase(),
+    version: d.latest_version,
+    uploaded: d.latest ? new Date(d.latest.uploaded_at).getTime() : 0,
+    status: d.status,
+  }[key]);
+  return rows.sort((a, b) => {
+    if (state.group) {
+      const g = (a.owner?.full_name || "").localeCompare(b.owner?.full_name || "");
+      if (g) return g;
+    }
+    const x = val(a), y = val(b);
+    return (x > y ? 1 : x < y ? -1 : 0) * dir;
+  });
+}
+
+function bindSortHeaders(wrap, rerender) {
+  wrap.querySelectorAll("th[data-sort]").forEach((h) => h.addEventListener("click", () => {
+    const k = h.dataset.sort;
+    state.sort = state.sort.key === k ? { key: k, dir: -state.sort.dir } : { key: k, dir: ["uploaded", "version", "month"].includes(k) ? -1 : 1 };
+    rerender();
+  }));
+}
+
+// Handles the row buttons of any document table.
+async function onDocAction(e) {
+  const b = e.target.closest("[data-act]");
+  if (!b) return false;
+  const doc = state.docs.find((d) => d.id === b.dataset.doc);
+  if (!doc) return false;
+  const act = b.dataset.act;
+  if (act === "preview" && doc.latest) previewVersion(doc, doc.latest);
+  else if (act === "open" && doc.latest) openVersion(doc.latest);
+  else if (act === "download" && doc.latest) downloadVersion(doc.latest);
+  else if (act === "history") showHistory(doc);
+  else if (act === "move") openMoveDialog(doc);
+  else if (act === "new-version") { const p = $("#picker-version"); if (p) { p.dataset.doc = doc.id; p.click(); } }
+  else if (act === "trash") {
+    const ok = await confirmDialog({
+      title: "Move to trash?",
+      body: `“<b>${esc(doc.title)}</b>” from ${esc(doc.owner?.full_name || "")} and its ${doc.versions.length} version${doc.versions.length === 1 ? "" : "s"} will move to the Trash. The employee will no longer see it. You can restore it from the Trash tab.`,
+      confirmText: "Move to trash",
+      danger: true,
+    });
+    if (!ok) return true;
+    const { error } = await sb.from("documents").update({ deleted_at: new Date().toISOString() }).eq("id", doc.id);
+    if (error) { toast(error.message, "error"); return true; }
+    toast("Moved to trash", "success");
+    await loadData(); refreshView();
+  }
+  return true;
+}
+
+function openMoveDialog(doc) {
+  const m = openModal(`
+    <div class="modal-head">${icon("folder")}<h2>Change month or folder</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body"><p class="muted" style="margin-top:0">“${esc(doc.title)}”</p>
+      <div class="form-grid">
+        <label class="field">Month<input type="month" class="input" id="mv-month" value="${esc(monthKeyOf(doc.period_month))}" required></label>
+        <label class="field">Folder<select class="select" id="mv-cat">${categoryOptions(doc.category)}</select></label>
+      </div></div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Save</button></div>`);
+  $("#mv-ok", m.el).addEventListener("click", async () => {
+    const month = $("#mv-month", m.el).value;
+    if (!month) return toast("Pick a month", "error");
+    const { error } = await sb.from("documents").update({ period_month: `${month}-01`, category: $("#mv-cat", m.el).value }).eq("id", doc.id);
+    if (error) return toast(error.message, "error");
+    m.close();
+    toast("Moved", "success");
+    await loadData(); refreshView();
+  });
+}
+
+// ---------------------------------------------------------------------
 // Employee portal
 // ---------------------------------------------------------------------
 function renderEmployee() {
   state.view = "employee";
   appEl.innerHTML = `${topbar()}
-  <main class="page stack">
-    <div class="page-head"><div><h1>Hi, ${esc((state.profile.full_name || "").split(" ")[0] || "there")}</h1><p>Upload new files or new versions of files you've already submitted.</p></div></div>
+  <main class="page">
+    <div class="page-head"><div><h1>Hi, ${esc((state.profile.full_name || "").split(" ")[0] || "there")}</h1><p>Upload your files for the month, or record entries in the agency logbook.</p></div></div>
+    <nav class="tabs" id="emp-tabs"></nav>
+    <div id="emp-body"></div>
+    <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
+  </main>`;
+  bindTopbar();
+  $("#emp-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (b && b.dataset.tab !== state.empTab) { state.empTab = b.dataset.tab; renderEmployeeTab(); }
+  });
+  const pickerV = $("#picker-version");
+  pickerV.addEventListener("change", () => {
+    const docId = pickerV.dataset.doc;
+    const files = [...pickerV.files];
+    pickerV.value = "";
+    if (state.empTab !== "files") { state.empTab = "files"; renderEmployeeTab(); }
+    addToQueue(files, docId);
+  });
+  renderEmployeeTab();
+}
+
+function renderEmployeeTabs() {
+  const tab = (k, l, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${l} <span class="count">${n}</span></button>`;
+  $("#emp-tabs").innerHTML = tab("files", "My files", state.docs.length) + tab("logbook", "Agency logbook", state.logbook.length);
+}
+
+function renderEmployeeTab() {
+  renderEmployeeTabs();
+  const body = $("#emp-body");
+  if (state.empTab === "logbook") return renderLogbookPanel(body);
+  body.innerHTML = `<div class="stack">
     <section class="card">
       <div class="card-head"><h2>Upload files</h2><span class="small muted">Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT, PNG, JPG · up to 50 MB each</span></div>
       <div class="card-body">
         <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Choose files to upload">
           <div class="big-icon">${icon("upload")}</div>
           <h3>Drag files here, or click to choose</h3>
-          <p>You can review each file's name before it's sent.</p>
+          <p>Then choose the month and folder for each file before sending.</p>
         </div>
         <input type="file" id="picker" multiple hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
-        <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
         <div id="queue"></div>
       </div>
     </section>
     <section class="card">
-      <div class="card-head"><h2>My submissions</h2><span class="small muted" id="my-count"></span></div>
+      <div class="card-head"><h2>My submissions</h2>
+        <div style="display:flex;gap:10px;align-items:center"><label class="field" style="flex-direction:row;display:flex;align-items:center;gap:8px">Month <input type="month" class="input" id="my-month" value="${esc(state.myMonth)}"></label>
+        <button class="btn sm" id="my-all">All months</button><span class="small muted" id="my-count"></span></div></div>
       <div class="table-wrap" id="my-table"></div>
-    </section>
-  </main>`;
-  bindTopbar();
-  const drop = $("#drop"), picker = $("#picker"), pickerV = $("#picker-version");
+    </section></div>`;
+  const drop = $("#drop"), picker = $("#picker");
   drop.addEventListener("click", () => picker.click());
   drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); } });
   drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addToQueue([...e.dataTransfer.files]); });
   picker.addEventListener("change", () => { addToQueue([...picker.files]); picker.value = ""; });
-  pickerV.addEventListener("change", () => { addToQueue([...pickerV.files], pickerV.dataset.doc); pickerV.value = ""; });
+  $("#my-month").addEventListener("change", (e) => { state.myMonth = e.target.value; updateEmployeeFiles(); });
+  $("#my-all").addEventListener("click", () => { state.myMonth = ""; $("#my-month").value = ""; updateEmployeeFiles(); });
+  $("#my-table").addEventListener("click", onDocAction);
+  updateEmployeeFiles();
+  renderQueue();
+}
 
-  $("#my-table").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-act]");
-    if (!b) return;
-    const doc = state.docs.find((d) => d.id === b.dataset.doc);
-    if (!doc) return;
-    if (b.dataset.act === "new-version") { pickerV.dataset.doc = doc.id; pickerV.click(); }
-    else if (b.dataset.act === "history") showHistory(doc);
-    else if (b.dataset.act === "preview" && doc.latest) previewVersion(doc, doc.latest);
-    else if (b.dataset.act === "download" && doc.latest) downloadVersion(doc.latest);
-  });
-  updateEmployee();
+function updateEmployee() {
+  if (!$("#emp-tabs")) return;
+  renderEmployeeTabs();
+  if (state.empTab === "logbook") updateLogbook(); else updateEmployeeFiles();
 }
 
 function addToQueue(files, targetDocId = "") {
@@ -514,13 +687,14 @@ function addToQueue(files, targetDocId = "") {
     if (!ALLOWED_EXT.includes(ext)) error = `.${ext || "?"} files aren't allowed.`;
     else if (f.size > MAX_BYTES) error = `File is ${fmtSize(f.size)}; the limit is 50 MB.`;
     else if (f.size === 0) error = "File is empty.";
-    // Suggest "new version" automatically when a document with the same name exists.
+    const month = state.lastMonth || thisMonthKey();
+    // Suggest "new version" when a document with the same name already exists for that month.
     let target = targetDocId;
     if (!target) {
-      const match = state.docs.find((d) => d.title.toLowerCase() === baseName(f.name).toLowerCase());
+      const match = state.docs.find((d) => d.title.toLowerCase() === baseName(f.name).toLowerCase() && monthKeyOf(d.period_month) === month);
       if (match) target = match.id;
     }
-    state.queue.push({ id: uuid(), file: f, ext, target: target || "new", title: baseName(f.name).slice(0, 200), note: "", status: error ? "error" : "ready", error });
+    state.queue.push({ id: uuid(), file: f, ext, target: target || "new", title: baseName(f.name).slice(0, 200), month, category: state.lastCategory || CATEGORIES[0], note: "", status: error ? "error" : "ready", error });
   }
   renderQueue();
 }
@@ -529,7 +703,8 @@ function renderQueue() {
   const q = $("#queue");
   if (!q) return;
   if (!state.queue.length) { q.innerHTML = ""; return; }
-  const docOptions = state.docs.map((d) => `<option value="${d.id}">New version of “${esc(d.title)}” (now v${d.latest_version})</option>`).join("");
+  const docOptions = [...state.docs].sort((a, b) => (b.period_month || "").localeCompare(a.period_month || ""))
+    .map((d) => `<option value="${d.id}">New version of “${esc(d.title)}” · ${esc(monthShort(monthKeyOf(d.period_month)))} · ${esc(d.category)} (now v${d.latest_version})</option>`).join("");
   const ready = state.queue.filter((x) => x.status === "ready").length;
   const busy = state.queue.some((x) => x.status === "uploading");
   q.innerHTML = `<div class="queue">${state.queue.map((it) => `
@@ -544,9 +719,11 @@ function renderQueue() {
           ${it.status !== "uploading" ? `<button class="icon-btn" data-q-remove title="Remove">${icon("x")}</button>` : ""}
         </div>
         ${it.status === "ready" ? `
-        <div class="q-row">
-          <select class="select" data-q-field="target"><option value="new">Save as a new document</option>${docOptions}</select>
-          <input class="input" data-q-field="title" placeholder="Document name" value="${esc(it.title)}" ${it.target !== "new" ? "hidden" : ""} maxlength="200">
+        <div class="q-row"><select class="select" data-q-field="target"><option value="new">Save as a new document</option>${docOptions}</select></div>
+        <div class="q-row" data-new-only ${it.target !== "new" ? "hidden" : ""}>
+          <input class="input" data-q-field="title" placeholder="Document name" value="${esc(it.title)}" maxlength="200" style="flex:2 1 220px">
+          <label class="inline-field">Month <input type="month" class="input" data-q-field="month" value="${esc(it.month)}" required></label>
+          <label class="inline-field">Folder <select class="select" data-q-field="category">${categoryOptions(it.category)}</select></label>
         </div>
         <div class="q-row"><input class="input" data-q-field="note" placeholder="Optional note for the administrator" value="${esc(it.note)}" maxlength="500"></div>` : ""}
       </div>
@@ -559,10 +736,14 @@ function renderQueue() {
     const it = state.queue.find((x) => x.id === row.dataset.q);
     const sel = row.querySelector('[data-q-field="target"]');
     if (sel) sel.value = state.docs.some((d) => d.id === it.target) ? it.target : "new";
-    row.querySelectorAll("[data-q-field]").forEach((inp) => inp.addEventListener("input", () => {
-      it[inp.dataset.qField] = inp.value;
-      if (inp.dataset.qField === "target") row.querySelector('[data-q-field="title"]').hidden = inp.value !== "new";
-    }));
+    row.querySelectorAll("[data-q-field]").forEach((inp) => {
+      const handler = () => {
+        it[inp.dataset.qField] = inp.value;
+        if (inp.dataset.qField === "target") row.querySelector("[data-new-only]").hidden = inp.value !== "new";
+      };
+      inp.addEventListener("input", handler);
+      inp.addEventListener("change", handler);
+    });
     row.querySelector("[data-q-remove]")?.addEventListener("click", () => { state.queue = state.queue.filter((x) => x !== it); renderQueue(); });
   });
   $("#q-clear")?.addEventListener("click", () => { state.queue = []; renderQueue(); });
@@ -572,6 +753,8 @@ function renderQueue() {
 async function uploadQueue() {
   const uid = state.profile.id;
   const items = state.queue.filter((x) => x.status === "ready");
+  const missing = items.find((x) => x.target === "new" && !/^\d{4}-\d{2}$/.test(x.month || ""));
+  if (missing) return toast(`Choose a month for ${missing.file.name}`, "error");
   for (const it of items) { it.status = "uploading"; }
   renderQueue();
   let ok = 0;
@@ -580,9 +763,11 @@ async function uploadQueue() {
       let docId = it.target;
       if (docId === "new" || !state.docs.some((d) => d.id === docId)) {
         const title = (it.title || baseName(it.file.name)).trim().slice(0, 200) || it.file.name;
-        const { data, error } = await sb.from("documents").insert({ owner_id: uid, title }).select().single();
+        const { data, error } = await sb.from("documents").insert({ owner_id: uid, title, period_month: `${it.month}-01`, category: it.category || "Other" }).select().single();
         if (error) throw error;
         docId = data.id;
+        state.lastMonth = it.month;
+        state.lastCategory = it.category;
       }
       const path = `${uid}/${docId}/${uuid()}.${it.ext}`;
       const { error: upErr } = await sb.storage.from(BUCKET).upload(path, it.file, {
@@ -611,27 +796,18 @@ async function uploadQueue() {
   setTimeout(() => { state.queue = state.queue.filter((x) => x.status !== "done"); renderQueue(); }, 2500);
 }
 
-function updateEmployee() {
+function updateEmployeeFiles() {
   const t = $("#my-table");
   if (!t) return;
-  const docs = [...state.docs].sort((a, b) => new Date(b.latest?.uploaded_at || b.created_at) - new Date(a.latest?.uploaded_at || a.created_at));
-  $("#my-count").textContent = `${docs.length} document${docs.length === 1 ? "" : "s"}`;
+  let docs = [...state.docs];
+  if (state.myMonth) docs = docs.filter((d) => monthKeyOf(d.period_month) === state.myMonth);
+  docs = sortDocs(docs);
+  $("#my-count").textContent = `${docs.length} document${docs.length === 1 ? "" : "s"}${state.myMonth ? ` in ${monthLabel(state.myMonth)}` : ""}`;
   if (!docs.length) {
-    t.innerHTML = `<div class="empty">${icon("file")}<div>You haven't uploaded anything yet.</div></div>`;
+    t.innerHTML = `<div class="empty">${icon("file")}<div>${state.docs.length ? "Nothing uploaded for this month yet." : "You haven't uploaded anything yet."}</div></div>`;
   } else {
-    t.innerHTML = `<table class="data"><thead><tr><th>Document</th><th>Version</th><th>Last upload</th><th>Status</th><th>Admin note</th><th></th></tr></thead><tbody>
-      ${docs.map((d) => `<tr>
-        <td><div class="doc-cell">${fileIcon(d.latest?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(d.latest?.original_filename || "Upload incomplete")}${d.latest ? ` · ${fmtSize(d.latest.size_bytes)}` : ""}</div></div></div></td>
-        <td><span class="vtag">v${d.latest_version}</span></td>
-        <td class="nowrap" title="${esc(fmtDate(d.latest?.uploaded_at))}">${d.latest ? relTime(d.latest.uploaded_at) : ""}</td>
-        <td>${badge(d.status, STATUSES[d.status])}</td>
-        <td class="small muted" style="max-width:260px">${esc(d.admin_note || "")}</td>
-        <td class="actions">
-          <button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview" ${d.latest ? "" : "disabled"}>${icon("eye")}</button>
-          <button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download" ${d.latest ? "" : "disabled"}>${icon("download")}</button>
-          <button class="icon-btn" data-act="history" data-doc="${d.id}" title="Version history">${icon("history")}</button>
-          <button class="btn sm" data-act="new-version" data-doc="${d.id}">${icon("upload")} New version</button>
-        </td></tr>`).join("")}</tbody></table>`;
+    t.innerHTML = docTableHtml(docs, { admin: false });
+    bindSortHeaders(t, updateEmployeeFiles);
   }
   if (!state.queue.some((x) => x.status === "uploading")) renderQueue();
 }
@@ -643,7 +819,7 @@ function renderAdmin() {
   state.view = "admin";
   appEl.innerHTML = `${topbar()}
   <main class="page">
-    <div class="page-head"><div><h1>Administrator dashboard</h1><p>Every employee submission in one place. New uploads appear here automatically.</p></div></div>
+    <div class="page-head"><div><h1>Administrator dashboard</h1><p>Every employee submission in one place, organized by month. New uploads appear automatically.</p></div></div>
     <div class="stats" id="stats"></div>
     <nav class="tabs" id="tabs"></nav>
     <div id="tab-body"></div>
@@ -659,24 +835,26 @@ function renderAdmin() {
 function updateAdmin() {
   renderStats();
   renderTabs();
-  if (state.tab === "submissions") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
+  if (state.tab === "months") updateMonths();
+  else if (state.tab === "all") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
+  else if (state.tab === "logbook") updateLogbook();
   else if (state.tab === "employees") renderEmployeesPanel();
   else if (state.tab === "trash") renderTrashPanel();
 }
 
 function renderStats() {
   const active = state.docs.filter((d) => !d.deleted_at);
+  const mk = thisMonthKey();
+  const thisMonth = active.filter((d) => monthKeyOf(d.period_month) === mk).length;
   const today = localDay(new Date().toISOString());
   const uploadsToday = state.docs.reduce((n, d) => n + d.versions.filter((v) => localDay(v.uploaded_at) === today).length, 0);
   const used = state.docs.reduce((n, d) => n + d.versions.reduce((m, v) => m + (v.size_bytes || 0), 0), 0);
   const pct = Math.min(100, (used / FREE_STORAGE) * 100);
-  const emps = state.profiles.filter((p) => p.status === "active");
   const pending = state.profiles.filter((p) => p.status === "pending").length;
-  const totalVersions = state.docs.reduce((n, d) => n + d.versions.length, 0);
   $("#stats").innerHTML = `
-    <div class="card stat"><div class="label">Documents</div><div class="value">${active.length}</div><div class="sub">${totalVersions} uploads incl. older versions</div></div>
+    <div class="card stat"><div class="label">Documents in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${thisMonth}</div><div class="sub">${active.length} documents in total</div></div>
     <div class="card stat"><div class="label">Uploads today</div><div class="value">${uploadsToday}</div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</div></div>
-    <div class="card stat"><div class="label">Active people</div><div class="value">${emps.length}</div><div class="sub">${pending ? `${pending} waiting for approval` : "No one waiting for approval"}</div></div>
+    <div class="card stat"><div class="label">Logbook entries in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${state.logbook.filter((e) => monthKeyOf(e.period_month) === mk).length}</div><div class="sub">${pending ? `${pending} ${pending === 1 ? "person" : "people"} waiting for approval` : "No one waiting for approval"}</div></div>
     <div class="card stat"><div class="label">Storage used (free plan)</div><div class="value">${fmtSize(used)}</div><div class="sub">${pct.toFixed(1)}% of 1 GB</div>
       <div class="meter ${pct > 90 ? "full" : pct > 70 ? "warn" : ""}"><span style="width:${Math.max(pct, 0.5)}%"></span></div></div>`;
 }
@@ -685,20 +863,25 @@ function renderTabs() {
   const pending = state.profiles.filter((p) => p.status === "pending").length;
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
-  const tab = (key, label, count, alert = false) => `<button class="tab ${state.tab === key ? "active" : ""}" data-tab="${key}">${label} <span class="count ${alert ? "alert" : ""}">${count}</span></button>`;
-  $("#tabs").innerHTML = tab("submissions", "Submissions", active) + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
+  const tab = (key, label, count, alert = false) => `<button class="tab ${state.tab === key ? "active" : ""}" data-tab="${key}">${label}${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
+  $("#tabs").innerHTML = tab("months", "Months", null) + tab("all", "All files", active) + tab("logbook", "Agency logbook", state.logbook.length)
+    + tab("employees", "Employees", state.profiles.length, pending > 0) + tab("trash", "Trash", trash);
 }
 
 function renderAdminTab() {
   renderStats();
   renderTabs();
   const body = $("#tab-body");
-  if (state.tab === "submissions") {
+  if (state.tab === "months") return renderMonthsPanel(body);
+  if (state.tab === "logbook") return renderLogbookPanel(body);
+  if (state.tab === "all") {
     const f = state.filters;
     body.innerHTML = `<section class="card">
       <div class="filters">
         <label class="field grow">Search<input class="input search" id="f-q" placeholder="Document name, file name or employee" value="${esc(f.q)}"></label>
         <label class="field">Employee<select class="select" id="f-employee"></select></label>
+        <label class="field">Month<input type="month" class="input" id="f-month" value="${esc(f.month)}"></label>
+        <label class="field">Folder<select class="select" id="f-category"><option value="">All folders</option>${categoryOptions(f.category)}</select></label>
         <label class="field">File type<select class="select" id="f-type"><option value="">All types</option>${Object.entries(KIND_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
         <label class="field">Status<select class="select" id="f-status"><option value="">Any status</option>${Object.entries(STATUSES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
         <label class="field">Uploaded from<input type="date" class="input" id="f-from" value="${esc(f.from)}"></label>
@@ -714,14 +897,15 @@ function renderAdminTab() {
     </section>`;
     $("#f-type").value = f.type;
     $("#f-status").value = f.status;
+    $("#f-category").value = f.category;
     renderEmployeeFilterOptions();
     const bindF = (id, key, ev = "input") => $(id).addEventListener(ev, (e) => { f[key] = e.target.value; renderSubmissionsTable(); });
-    bindF("#f-q", "q"); bindF("#f-employee", "employee", "change"); bindF("#f-type", "type", "change");
-    bindF("#f-status", "status", "change"); bindF("#f-from", "from", "change"); bindF("#f-to", "to", "change");
-    $("#f-clear").addEventListener("click", () => { state.filters = { q: "", employee: "", type: "", status: "", from: "", to: "" }; renderAdminTab(); });
+    bindF("#f-q", "q"); bindF("#f-employee", "employee", "change"); bindF("#f-type", "type", "change"); bindF("#f-month", "month", "change");
+    bindF("#f-category", "category", "change"); bindF("#f-status", "status", "change"); bindF("#f-from", "from", "change"); bindF("#f-to", "to", "change");
+    $("#f-clear").addEventListener("click", () => { state.filters = { q: "", employee: "", type: "", status: "", from: "", to: "", month: "", category: "" }; renderAdminTab(); });
     $("#f-group").addEventListener("click", (e) => { state.group = !state.group; e.currentTarget.classList.toggle("primary", state.group); renderSubmissionsTable(); });
-    $("#f-export").addEventListener("click", exportCsv);
-    $("#sub-table").addEventListener("click", onSubmissionClick);
+    $("#f-export").addEventListener("click", () => exportDocsCsv(filteredDocs(), "all-files"));
+    $("#sub-table").addEventListener("click", onDocAction);
     $("#sub-table").addEventListener("change", onStatusChange);
     renderSubmissionsTable();
   } else if (state.tab === "employees") {
@@ -735,6 +919,99 @@ function renderAdminTab() {
   }
 }
 
+// ---------- Months view ----------
+function renderMonthsPanel(body) {
+  body.innerHTML = `<section class="card" id="months-card"><div class="card-head" id="m-head"></div><div id="m-body"></div></section>`;
+  const card = $("#months-card");
+  card.addEventListener("click", async (e) => {
+    const t = e.target.closest("[data-year-step],[data-month],[data-cat],[data-crumb],[data-goto-logbook],[data-m-export]");
+    if (t) {
+      const nav = state.monthNav;
+      if (t.dataset.yearStep) { nav.year += +t.dataset.yearStep; nav.month = null; nav.category = null; }
+      else if (t.dataset.month) { nav.month = +t.dataset.month; nav.category = null; }
+      else if (t.dataset.cat !== undefined) nav.category = t.dataset.cat;
+      else if (t.dataset.crumb === "year") { nav.month = null; nav.category = null; }
+      else if (t.dataset.crumb === "month") nav.category = null;
+      else if (t.dataset.gotoLogbook) { state.lbFilters.month = t.dataset.gotoLogbook; state.tab = "logbook"; return renderAdminTab(); }
+      else if (t.dataset.mExport !== undefined) return exportDocsCsv(monthRows(), "month-files");
+      return updateMonths();
+    }
+    onDocAction(e);
+  });
+  card.addEventListener("change", onStatusChange);
+  updateMonths();
+}
+
+function monthRows() {
+  const { year, month, category } = state.monthNav;
+  const key = `${year}-${String(month).padStart(2, "0")}`;
+  return state.docs.filter((d) => !d.deleted_at && monthKeyOf(d.period_month) === key && (category == null || d.category === category));
+}
+
+function updateMonths() {
+  const head = $("#m-head"), body = $("#m-body");
+  if (!head) return;
+  const nav = state.monthNav;
+  const docs = state.docs.filter((d) => !d.deleted_at);
+  const key = nav.month ? `${nav.year}-${String(nav.month).padStart(2, "0")}` : null;
+  head.innerHTML = `<div class="crumbs">
+      <button class="icon-btn" data-year-step="-1" title="Previous year">‹</button>
+      <button class="crumb ${nav.month ? "" : "current"}" data-crumb="year">${nav.year}</button>
+      <button class="icon-btn" data-year-step="1" title="Next year">›</button>
+      ${nav.month ? `<span class="sep">/</span><button class="crumb ${nav.category == null ? "current" : ""}" data-crumb="month">${MONTH_NAMES[nav.month - 1]}</button>` : ""}
+      ${nav.category != null ? `<span class="sep">/</span><span class="crumb current">${esc(nav.category)}</span>` : ""}
+    </div>
+    ${nav.month ? `<div style="display:flex;gap:8px"><button class="btn sm" data-goto-logbook="${key}">${icon("book")} Logbook for ${MONTH_NAMES[nav.month - 1]}</button><button class="btn sm" data-m-export>${icon("csv")} Export list</button></div>` : `<span class="small muted">Click a month to open its folders</span>`}`;
+
+  if (!nav.month) {
+    const nowKey = thisMonthKey();
+    body.innerHTML = `<div class="month-grid">${MONTH_NAMES.map((name, i) => {
+      const k = `${nav.year}-${String(i + 1).padStart(2, "0")}`;
+      const md = docs.filter((d) => monthKeyOf(d.period_month) === k);
+      const lb = state.logbook.filter((e) => monthKeyOf(e.period_month) === k).length;
+      const cats = allCategories().map((c) => [c, md.filter((d) => d.category === c).length]).filter(([, n]) => n);
+      const people = new Set(md.map((d) => d.owner_id)).size;
+      return `<button class="month-card ${k === nowKey ? "now" : ""} ${md.length || lb ? "" : "empty-month"}" data-month="${i + 1}">
+        <div class="month-name">${name}</div>
+        <div class="month-count"><b>${md.length}</b> file${md.length === 1 ? "" : "s"}${people ? ` · ${people} ${people === 1 ? "person" : "people"}` : ""}${lb ? ` · ${lb} logbook` : ""}</div>
+        <div class="month-cats">${cats.slice(0, 4).map(([c, n]) => `<span class="cat-chip cat-${allCategories().indexOf(c) % 8}">${esc(c)} ${n}</span>`).join("")}${cats.length > 4 ? `<span class="small faint">+${cats.length - 4}</span>` : ""}</div>
+      </button>`;
+    }).join("")}</div>`;
+    return;
+  }
+
+  const md = docs.filter((d) => monthKeyOf(d.period_month) === key);
+  if (nav.category == null) {
+    const lb = state.logbook.filter((e) => monthKeyOf(e.period_month) === key);
+    body.innerHTML = `<div class="cat-grid">${allCategories().map((c, i) => {
+      const cd = md.filter((d) => d.category === c);
+      const latest = cd.map((d) => d.latest?.uploaded_at).filter(Boolean).sort().pop();
+      return `<button class="cat-card cat-${i % 8}" data-cat="${esc(c)}">
+        <div class="cat-icon">${icon("folder")}</div>
+        <div><div class="cat-name">${esc(c)}</div><div class="small muted">${cd.length} file${cd.length === 1 ? "" : "s"}${latest ? ` · last ${relTime(latest)}` : ""}</div></div>
+      </button>`;
+    }).join("")}
+      <button class="cat-card logbook-card" data-goto-logbook="${key}">
+        <div class="cat-icon">${icon("book")}</div>
+        <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}</div></div>
+      </button></div>
+      <div class="section-label">All files in ${MONTH_NAMES[nav.month - 1]} ${nav.year}</div>
+      <div class="table-wrap" id="m-table"></div>`;
+  } else {
+    body.innerHTML = `<div class="table-wrap" id="m-table"></div>`;
+  }
+  const rows = sortDocs(monthRows());
+  const wrap = $("#m-table");
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty">${icon("folder")}<div>No files ${nav.category != null ? `in ${esc(nav.category)} ` : ""}for ${MONTH_NAMES[nav.month - 1]} ${nav.year} yet.</div></div>`;
+  } else {
+    wrap.innerHTML = docTableHtml(rows, { showMonth: false, showCategory: nav.category == null });
+    bindSortHeaders(wrap, updateMonths);
+  }
+  setTimeout(() => state.flash.clear(), 3000);
+}
+
+// ---------- All files ----------
 function renderEmployeeFilterOptions() {
   const sel = $("#f-employee");
   if (!sel) return;
@@ -749,98 +1026,28 @@ function filteredDocs() {
   let rows = state.docs.filter((d) => !d.deleted_at);
   if (f.employee) rows = rows.filter((d) => d.owner_id === f.employee);
   if (f.status) rows = rows.filter((d) => d.status === f.status);
+  if (f.month) rows = rows.filter((d) => monthKeyOf(d.period_month) === f.month);
+  if (f.category) rows = rows.filter((d) => d.category === f.category);
   if (f.type) rows = rows.filter((d) => d.latest && fileKind(d.latest.file_ext) === f.type);
   if (f.from) rows = rows.filter((d) => d.latest && localDay(d.latest.uploaded_at) >= f.from);
   if (f.to) rows = rows.filter((d) => d.latest && localDay(d.latest.uploaded_at) <= f.to);
-  if (q) rows = rows.filter((d) => [d.title, d.owner?.full_name, d.owner?.email, ...d.versions.map((v) => v.original_filename)].some((s) => (s || "").toLowerCase().includes(q)));
-  const key = state.sort.key, dir = state.sort.dir;
-  const val = (d) => ({
-    employee: (d.owner?.full_name || "").toLowerCase(),
-    title: d.title.toLowerCase(),
-    type: d.latest?.file_ext || "",
-    version: d.latest_version,
-    uploaded: d.latest ? new Date(d.latest.uploaded_at).getTime() : 0,
-    status: d.status,
-  }[key]);
-  rows.sort((a, b) => {
-    if (state.group) {
-      const g = (a.owner?.full_name || "").localeCompare(b.owner?.full_name || "");
-      if (g) return g;
-    }
-    const x = val(a), y = val(b);
-    return (x > y ? 1 : x < y ? -1 : 0) * dir;
-  });
-  return rows;
+  if (q) rows = rows.filter((d) => [d.title, d.category, d.owner?.full_name, d.owner?.email, ...d.versions.map((v) => v.original_filename)].some((s) => (s || "").toLowerCase().includes(q)));
+  return sortDocs(rows);
 }
 
 function renderSubmissionsTable() {
   const wrap = $("#sub-table");
   if (!wrap) return;
   const rows = filteredDocs();
-  const th = (key, label) => `<th class="sortable" data-sort="${key}">${label}${state.sort.key === key ? `<span class="arrow">${state.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`;
   const total = state.docs.filter((d) => !d.deleted_at).length;
   $("#sub-foot").textContent = rows.length === total ? `${total} document${total === 1 ? "" : "s"}` : `Showing ${rows.length} of ${total} documents`;
   if (!rows.length) {
     wrap.innerHTML = `<div class="empty">${icon("file")}<div>${total ? "No documents match these filters." : "No submissions yet. When an employee uploads a file it will appear here instantly."}</div></div>`;
     return;
   }
-  let lastOwner = null;
-  const body = rows.map((d) => {
-    let group = "";
-    if (state.group && d.owner_id !== lastOwner) {
-      lastOwner = d.owner_id;
-      const n = rows.filter((r) => r.owner_id === d.owner_id).length;
-      group = `<tr class="group"><td colspan="7">${esc(d.owner?.full_name || d.owner?.email || "Unknown")} <span class="faint small" style="font-weight:500">· ${n} document${n === 1 ? "" : "s"}</span></td></tr>`;
-    }
-    const v = d.latest;
-    const flash = state.flash.has(d.id) ? "flash" : "";
-    return `${group}<tr class="${flash}">
-      <td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(d.owner?.email || "")}</div></div></div></td>
-      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}</div></div></td>
-      <td class="nowrap">${v ? KIND_LABEL[fileKind(v.file_ext)] : ""}</td>
-      <td><span class="vtag">v${d.latest_version}</span></td>
-      <td class="nowrap">${v ? `${fmtDate(v.uploaded_at)}<div class="small faint">${relTime(v.uploaded_at)}</div>` : ""}</td>
-      <td><select class="status-select" data-status="${d.id}" aria-label="Status">${Object.entries(STATUSES).map(([k, l]) => `<option value="${k}" ${k === d.status ? "selected" : ""}>${l}</option>`).join("")}</select></td>
-      <td class="actions">
-        <button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview" ${v ? "" : "disabled"}>${icon("eye")}</button>
-        <button class="icon-btn" data-act="open" data-doc="${d.id}" title="Open in new tab" ${v ? "" : "disabled"}>${icon("external")}</button>
-        <button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download" ${v ? "" : "disabled"}>${icon("download")}</button>
-        <button class="icon-btn" data-act="history" data-doc="${d.id}" title="Version history (${d.versions.length})">${icon("history")}</button>
-        <button class="icon-btn danger" data-act="trash" data-doc="${d.id}" title="Move to trash">${icon("trash")}</button>
-      </td></tr>`;
-  }).join("");
-  wrap.innerHTML = `<table class="data"><thead><tr>${th("employee", "Employee")}${th("title", "Document")}${th("type", "Type")}${th("version", "Version")}${th("uploaded", "Uploaded")}${th("status", "Status")}<th></th></tr></thead><tbody>${body}</tbody></table>`;
-  wrap.querySelectorAll("th[data-sort]").forEach((h) => h.addEventListener("click", () => {
-    const k = h.dataset.sort;
-    state.sort = state.sort.key === k ? { key: k, dir: -state.sort.dir } : { key: k, dir: k === "uploaded" || k === "version" ? -1 : 1 };
-    renderSubmissionsTable();
-  }));
+  wrap.innerHTML = docTableHtml(rows, { group: state.group });
+  bindSortHeaders(wrap, renderSubmissionsTable);
   setTimeout(() => state.flash.clear(), 3000);
-}
-
-async function onSubmissionClick(e) {
-  const b = e.target.closest("[data-act]");
-  if (!b) return;
-  const doc = state.docs.find((d) => d.id === b.dataset.doc);
-  if (!doc) return;
-  const act = b.dataset.act;
-  if (act === "preview") previewVersion(doc, doc.latest);
-  else if (act === "open") openVersion(doc.latest);
-  else if (act === "download") downloadVersion(doc.latest);
-  else if (act === "history") showHistory(doc);
-  else if (act === "trash") {
-    const ok = await confirmDialog({
-      title: "Move to trash?",
-      body: `“<b>${esc(doc.title)}</b>” from ${esc(doc.owner?.full_name || "")} and its ${doc.versions.length} version${doc.versions.length === 1 ? "" : "s"} will move to the Trash. The employee will no longer see it. You can restore it from the Trash tab.`,
-      confirmText: "Move to trash",
-      danger: true,
-    });
-    if (!ok) return;
-    const { error } = await sb.from("documents").update({ deleted_at: new Date().toISOString() }).eq("id", doc.id);
-    if (error) return toast(error.message, "error");
-    toast("Moved to trash", "success");
-    await loadData(); updateAdmin();
-  }
 }
 
 async function onStatusChange(e) {
@@ -875,21 +1082,184 @@ function promptNote(doc) {
   });
 }
 
-function exportCsv() {
-  const rows = filteredDocs();
-  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["Employee", "Email", "Document", "Latest file", "Type", "Version", "Uploaded", "Status", "Size (bytes)"].map(cell).join(",")];
-  for (const d of rows) {
-    const v = d.latest;
-    lines.push([d.owner?.full_name, d.owner?.email, d.title, v?.original_filename, v?.file_ext, d.latest_version, v ? new Date(v.uploaded_at).toLocaleString() : "", STATUSES[d.status], v?.size_bytes]
-      .map((x) => cell(typeof x === "string" && /^[=+\-@]/.test(x) ? "'" + x : x)).join(","));
-  }
+function downloadCsv(header, rows, name) {
+  const cell = (v) => {
+    const s = String(v ?? "");
+    return `"${(/^[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`;
+  };
+  const lines = [header.map(cell).join(","), ...rows.map((r) => r.map(cell).join(","))];
   const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `submissions-${localDay(new Date().toISOString())}.csv`;
+  a.download = `${name}-${localDay(new Date().toISOString())}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportDocsCsv(rows, name) {
+  downloadCsv(["Employee", "Email", "Month", "Folder", "Document", "Latest file", "Type", "Version", "Uploaded", "Status", "Size (bytes)"],
+    rows.map((d) => {
+      const v = d.latest;
+      return [d.owner?.full_name, d.owner?.email, monthLabel(monthKeyOf(d.period_month)), d.category, d.title, v?.original_filename, v?.file_ext, d.latest_version, v ? new Date(v.uploaded_at).toLocaleString() : "", STATUSES[d.status], v?.size_bytes];
+    }), name);
+}
+
+// ---------------------------------------------------------------------
+// Agency logbook (shared by employees and the administrator)
+// ---------------------------------------------------------------------
+function renderLogbookPanel(body) {
+  const admin = state.profile.role === "admin";
+  const f = state.lbFilters;
+  body.innerHTML = `<div class="stats" id="lb-stats"></div>
+    <section class="card" id="lb-card">
+      <div class="filters">
+        <label class="field">Month<input type="month" class="input" id="lb-month" value="${esc(f.month)}"></label>
+        <label class="field">Type<select class="select" id="lb-type"><option value="">All types</option>${LB_TYPES.map((t) => `<option ${t === f.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field">Status<select class="select" id="lb-status"><option value="">Any status</option>${LB_STATUSES.map((t) => `<option ${t === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        ${admin ? `<label class="field">Encoded by<select class="select" id="lb-person"></select></label>` : ""}
+        <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, city, number, reference" value="${esc(f.q)}"></label>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="lb-all">All months</button>
+          <button class="btn" id="lb-export">${icon("csv")} Export</button>
+          <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="lb-table"></div>
+      <div class="preview-note" id="lb-foot" style="border-top:1px solid var(--border);border-bottom:none"></div>
+    </section>`;
+  const bind = (id, key, ev = "change") => $(id).addEventListener(ev, (e) => { f[key] = e.target.value; updateLogbook(); });
+  bind("#lb-month", "month"); bind("#lb-type", "type"); bind("#lb-status", "status"); bind("#lb-q", "q", "input");
+  if (admin) bind("#lb-person", "person");
+  $("#lb-all").addEventListener("click", () => { f.month = ""; $("#lb-month").value = ""; updateLogbook(); });
+  $("#lb-add").addEventListener("click", () => openLogbookForm());
+  $("#lb-export").addEventListener("click", exportLogbookCsv);
+  $("#lb-table").addEventListener("click", onLogbookAction);
+  updateLogbook();
+}
+
+function filteredLogbook() {
+  const f = state.lbFilters;
+  const q = f.q.trim().toLowerCase();
+  let rows = [...state.logbook];
+  if (f.month) rows = rows.filter((e) => monthKeyOf(e.period_month) === f.month);
+  if (f.type) rows = rows.filter((e) => e.entry_type === f.type);
+  if (f.status) rows = rows.filter((e) => e.status === f.status);
+  if (f.person) rows = rows.filter((e) => e.created_by === f.person);
+  if (q) rows = rows.filter((e) => [e.agency, e.school, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  return rows.sort((a, b) => (b.entry_date || "").localeCompare(a.entry_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
+}
+
+function updateLogbook() {
+  const wrap = $("#lb-table");
+  if (!wrap) return;
+  const admin = state.profile.role === "admin";
+  const personSel = $("#lb-person");
+  if (personSel) {
+    const people = state.profiles.filter((p) => state.logbook.some((e) => e.created_by === p.id));
+    personSel.innerHTML = `<option value="">Everyone</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join("")}`;
+    personSel.value = state.lbFilters.person;
+  }
+  const rows = filteredLogbook();
+  const sum = (type, field) => rows.filter((e) => e.entry_type === type).reduce((s, e) => s + (+e[field] || 0), 0);
+  const bids = rows.filter((e) => e.entry_type === "Bid");
+  const period = state.lbFilters.month ? monthLabel(state.lbFilters.month) : "All months";
+  $("#lb-stats").innerHTML = `
+    <div class="card stat"><div class="label">Collections · ${esc(period)}</div><div class="value">${money(sum("Collection", "amount")) || money(0)}</div><div class="sub">${rows.filter((e) => e.entry_type === "Collection").length} entries</div></div>
+    <div class="card stat"><div class="label">Procurements · ${esc(period)}</div><div class="value">${money(sum("Procurement", "amount")) || money(0)}</div><div class="sub">${rows.filter((e) => e.entry_type === "Procurement").length} entries</div></div>
+    <div class="card stat"><div class="label">Bids · ${esc(period)}</div><div class="value">${bids.length}</div><div class="sub">Total bid prices ${money(sum("Bid", "bid_price")) || money(0)}</div></div>
+    <div class="card stat"><div class="label">Schools · Cities</div><div class="value">${new Set(rows.map((e) => e.school.trim().toLowerCase()).filter(Boolean)).size} · ${new Set(rows.map((e) => e.city.trim().toLowerCase()).filter(Boolean)).size}</div><div class="sub">${rows.length} entries shown</div></div>`;
+  $("#lb-foot").textContent = `${rows.length} of ${state.logbook.length} entries`;
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty">${icon("book")}<div>${state.logbook.length ? "No entries match these filters." : "No logbook entries yet. Click “New entry” to add the first one."}</div></div>`;
+    return;
+  }
+  wrap.innerHTML = `<table class="data logbook"><thead><tr>
+      <th>Date</th><th>Type</th><th>Agency</th><th>School</th><th>City</th><th>Contact no.</th><th>Reference</th><th>Description</th>
+      <th class="num">Amount</th><th class="num">Bid price</th><th>Status</th>${admin ? "<th>Encoded by</th>" : ""}<th></th></tr></thead><tbody>
+    ${rows.map((e) => `<tr>
+      <td class="nowrap">${esc(fmtDay(e.entry_date))}</td>
+      <td><span class="badge lb-${esc(e.entry_type)}">${esc(e.entry_type)}</span></td>
+      <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.city)}</td>
+      <td class="nowrap">${esc(e.contact_number)}</td><td class="nowrap">${esc(e.reference_no)}</td>
+      <td class="small" style="max-width:240px">${esc(e.description)}${e.notes ? `<div class="faint">${esc(e.notes)}</div>` : ""}</td>
+      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.bid_price))}</td>
+      <td><span class="badge lbs-${esc(e.status)}">${esc(e.status)}</span></td>
+      ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
+      <td class="actions">
+        <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
+        ${admin ? `<button class="icon-btn danger" data-lb="delete" data-id="${e.id}" title="Delete">${icon("trash")}</button>` : ""}
+      </td></tr>`).join("")}</tbody></table>`;
+}
+
+function openLogbookForm(entry = null) {
+  const e = entry || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
+  const v = (k) => esc(e[k] ?? "");
+  const m = openModal(`
+    <div class="modal-head">${icon("book")}<h2>${entry ? "Edit logbook entry" : "New logbook entry"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <form class="modal-body" id="lb-form">
+      <div class="form-grid">
+        <label class="field">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
+        <label class="field">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field">Agency<input class="input" name="agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
+        <label class="field">School<input class="input" name="school" value="${v("school")}" maxlength="200"></label>
+        <label class="field">City<input class="input" name="city" value="${v("city")}" maxlength="120"></label>
+        <label class="field">Contact number<input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
+        <label class="field">Reference / PO / OR no.<input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
+        <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field">Amount (${esc(CURRENCY)})<input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Collection or procurement amount"></label>
+        <label class="field">Bid price (${esc(CURRENCY)})<input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
+        <label class="field span2">Description<input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="What was collected, procured or bid on"></label>
+        <label class="field span2">Notes<textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
+      </div>
+    </form>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lb-save">${entry ? "Save changes" : "Add entry"}</button></div>`, "medium");
+  const form = $("#lb-form", m.el);
+  form.querySelector("[name=agency]").focus();
+  const save = async () => {
+    if (!form.reportValidity()) return;
+    const fd = new FormData(form);
+    const rec = Object.fromEntries(["entry_date", "entry_type", "agency", "school", "city", "contact_number", "reference_no", "status", "description"].map((k) => [k, String(fd.get(k) || "").trim()]));
+    rec.notes = String(fd.get("notes") || "").trim() || null;
+    for (const k of ["amount", "bid_price"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
+    const btn = $("#lb-save", m.el);
+    btn.disabled = true;
+    const res = entry
+      ? await sb.from("logbook_entries").update(rec).eq("id", entry.id)
+      : await sb.from("logbook_entries").insert({ ...rec, created_by: state.profile.id });
+    btn.disabled = false;
+    if (res.error) return toast(res.error.message, "error");
+    m.close();
+    toast(entry ? "Entry updated" : "Entry added", "success");
+    if (!entry) state.lbFilters.month = monthKeyOf(rec.entry_date) || state.lbFilters.month;
+    const mi = $("#lb-month"); if (mi) mi.value = state.lbFilters.month;
+    await loadData(); refreshView();
+  };
+  $("#lb-save", m.el).addEventListener("click", save);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); save(); });
+}
+
+async function onLogbookAction(ev) {
+  const b = ev.target.closest("[data-lb]");
+  if (!b) return;
+  const entry = state.logbook.find((e) => e.id === b.dataset.id);
+  if (!entry) return;
+  if (b.dataset.lb === "edit") return openLogbookForm(entry);
+  const ok = await confirmDialog({
+    title: "Delete this entry?",
+    body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || "")} · ${esc(fmtDay(entry.entry_date))}. This can't be undone.`,
+    confirmText: "Delete", danger: true,
+  });
+  if (!ok) return;
+  const { error } = await sb.from("logbook_entries").delete().eq("id", entry.id);
+  if (error) return toast(error.message, "error");
+  toast("Entry deleted", "success");
+  await loadData(); refreshView();
+}
+
+function exportLogbookCsv() {
+  downloadCsv(["Date", "Month", "Type", "Agency", "School", "City", "Contact number", "Reference", "Description", "Amount", "Bid price", "Status", "Notes", "Encoded by"],
+    filteredLogbook().map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.city, e.contact_number, e.reference_no, e.description, e.amount ?? "", e.bid_price ?? "", e.status, e.notes, e.created_by_name]),
+    "agency-logbook");
 }
 
 // ---------- Employees tab ----------

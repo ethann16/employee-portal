@@ -158,6 +158,11 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 
 ## 5. Everyday use
 
+- **Months view (admin home):** pick the year with the arrows, click a month (January–December) to open its folders (Computations, Deliveries, Schools, Collections, Procurements, Bids, Other), then click a folder to see its files. Each month also links to that month's logbook.
+- **Choosing month and folder:** employees pick both when they upload. If something is filed in the wrong place, click the folder icon on its row to move it.
+- **Changing the folder list:** edit `CATEGORIES` in `js/config.js` (rename, reorder or add folders) and commit the change on GitHub. The site updates in a minute or two.
+- **Agency logbook:** a tab for typed entries rather than files. Each entry has date, type (Collection, Procurement, Bid, Delivery, Other), agency, school, city, contact number, reference/PO/OR number, description, amount, bid price, status and notes. Filter by month, type, status or person, see monthly totals, and export to CSV for Excel. Employees see and edit their own entries; the administrator sees all entries and is the only one who can delete them.
+
 - **Status**: change the dropdown in each row (Submitted, Reviewed, Approved, Needs changes). "Needs changes" asks for a note that the employee sees on their page. A new upload sets the status back to Submitted.
 - **Organize**: sort by any column, click **By employee** to group rows per employee, filter by employee, type, status and date range.
 - **Export list**: downloads the current (filtered) table as a CSV for Excel.
@@ -172,7 +177,9 @@ index.html                         the website page
 css/styles.css                     look and layout
 js/config.js                       your Supabase URL + public key (edit this)
 js/app.js                          all app logic: sign-in, uploads, dashboard, live updates
-supabase/schema.sql                database tables, security rules, storage bucket, realtime
+supabase/schema.sql                database tables, security rules, storage bucket, realtime (full setup)
+supabase/002_months_and_logbook.sql  update for months, folders and the logbook (only needed if you ran an older schema.sql)
+privacy.html                       privacy policy shown on the Google sign-in screen
 .github/workflows/keep-supabase-awake.yml   keeps the free project from pausing
 ```
 
