@@ -491,3 +491,4 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14
   .queue-actions .btn { flex: 1; justify-content: center; min-height: 44px; }
 }
 @keyframes sheet-up { from { transform: translateY(40px); opacity: .6; } to { transform: none; opacity: 1; } }
+.opt { font-weight: 400; color: var(--faint); font-size: .92em; }
