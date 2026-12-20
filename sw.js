@@ -1,6 +1,6 @@
 // Service worker: makes the portal installable, always loads the newest
 // version when online, and shows push notifications.
-const CACHE = "portal-shell-v1";
+const CACHE = "portal-shell-v2";
 const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/config.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

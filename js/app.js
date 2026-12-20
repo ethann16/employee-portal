@@ -444,7 +444,7 @@ const liveHtml = () => `<span class="live ${state.live ? "on" : ""}" id="live" t
 function topbar() {
   const p = state.profile;
   return `<header class="topbar">
-    <div class="brand"><div class="brand-logo">${icon("sheet")}</div>${esc(COMPANY_NAME)}</div>
+    <div class="brand"><div class="brand-logo"><img src="icons/icon-192.png" alt=""></div>${esc(COMPANY_NAME)}</div>
     <div class="spacer"></div>
     ${liveHtml()}
     <button class="btn ghost sm" id="app-btn" title="Phone app and notifications">${icon(p.role === "admin" ? "bell" : "mobile")}<span class="hide-sm">${p.role === "admin" ? "Alerts" : "Get the app"}</span><span class="dot ${pushState.on ? "on" : ""}" id="push-dot"></span></button>
@@ -576,7 +576,7 @@ function refreshView() {
 // ---------------------------------------------------------------------
 function renderNotConfigured() {
   appEl.innerHTML = `<div class="center-screen"><div class="card auth-card">
-    <div class="brand-logo">${icon("sheet")}</div><h1>Almost there</h1>
+    <div class="brand-logo"><img src="icons/icon-192.png" alt=""></div><h1>Almost there</h1>
     <div class="notice" style="margin-top:18px">This site isn't connected to Supabase yet. Open <code>js/config.js</code> and paste your Supabase <b>Project URL</b> and <b>anon / publishable key</b>, then reload. See <b>README.md</b>, step 4.</div>
   </div></div>`;
 }
@@ -584,7 +584,7 @@ function renderNotConfigured() {
 function renderSignIn() {
   state.view = "signin";
   appEl.innerHTML = `<div class="center-screen"><div class="card auth-card">
-    <div class="brand-logo">${icon("sheet")}</div>
+    <div class="brand-logo"><img src="icons/icon-192.png" alt=""></div>
     <h1>${esc(COMPANY_NAME)}</h1>
     <p>Upload your spreadsheets and documents securely. Sign in with your Google account to continue.</p>
     <button class="btn google-btn" id="google">${GOOGLE_G} Continue with Google</button>
