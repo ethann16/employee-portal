@@ -1457,20 +1457,20 @@ function openLogbookForm(entry = null, copyFrom = null) {
       <div class="form-grid">
         <label class="field">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
         <label class="field">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field">Agency / customer <span class="opt">(optional)</span><input class="input" name="agency" list="dl-agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
-        <label class="field">School <span class="opt">(optional)</span><input class="input" name="school" list="dl-school" value="${v("school")}" maxlength="200"></label>
-        <label class="field">Supplier <span class="opt">(optional)</span><input class="input" name="supplier" list="dl-supplier" value="${v("supplier")}" maxlength="200" placeholder="Who you bought from"></label>
-        <label class="field">City <span class="opt">(optional)</span><input class="input" name="city" list="dl-city" value="${v("city")}" maxlength="120"></label>
-        <label class="field">Contact number <span class="opt">(optional)</span><input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
-        <label class="field">Reference / PO / OR / invoice no. <span class="opt">(optional)</span><input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
-        <label class="field">Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span><input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Total of this entry"></label>
-        <label class="field">Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span><input class="input" name="amount_paid" type="number" step="0.01" min="0" value="${v("amount_paid")}" placeholder="For invoices, POs and bills"></label>
-        <label class="field">Due date <span class="opt">(optional)</span><input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
-        <label class="field">Bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span><input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
+        <label class="field"><span>Agency / customer <span class="opt">(optional)</span></span><input class="input" name="agency" list="dl-agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
+        <label class="field"><span>School <span class="opt">(optional)</span></span><input class="input" name="school" list="dl-school" value="${v("school")}" maxlength="200"></label>
+        <label class="field"><span>Supplier <span class="opt">(optional)</span></span><input class="input" name="supplier" list="dl-supplier" value="${v("supplier")}" maxlength="200" placeholder="Who you bought from"></label>
+        <label class="field"><span>City <span class="opt">(optional)</span></span><input class="input" name="city" list="dl-city" value="${v("city")}" maxlength="120"></label>
+        <label class="field"><span>Contact number <span class="opt">(optional)</span></span><input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
+        <label class="field"><span>Reference / PO / OR / invoice no. <span class="opt">(optional)</span></span><input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
+        <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Total of this entry"></label>
+        <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="number" step="0.01" min="0" value="${v("amount_paid")}" placeholder="For invoices, POs and bills"></label>
+        <label class="field"><span>Due date <span class="opt">(optional)</span></span><input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
+        <label class="field"><span>Bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
         <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <div class="field small muted" style="align-self:end">Balance is worked out for you: amount minus paid, until the status is Paid, Completed, Lost or Cancelled.</div>
-        <label class="field span2">Description <span class="opt">(optional)</span><input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="Items, quantities, what was collected, procured or bid on"></label>
-        <label class="field span2">Notes <span class="opt">(optional)</span><textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
+        <label class="field span2"><span>Description <span class="opt">(optional)</span></span><input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="Items, quantities, what was collected, procured or bid on"></label>
+        <label class="field span2"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
       </div>
     </form>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lb-save">${entry ? "Save changes" : "Add entry"}</button></div>`, "medium");
@@ -1613,13 +1613,13 @@ function openContactForm(c = null) {
     <form class="modal-body" id="ct-form"><div class="form-grid">
       <label class="field span2">Name<input class="input" name="name" value="${v("name")}" maxlength="200" required placeholder="Agency, school or company name"></label>
       <label class="field">Kind<select class="select" name="kind">${CONTACT_KINDS.map((k) => `<option ${k === e.kind ? "selected" : ""}>${k}</option>`).join("")}</select></label>
-      <label class="field">Contact person <span class="opt">(optional)</span><input class="input" name="contact_person" value="${v("contact_person")}" maxlength="200"></label>
-      <label class="field">Phone <span class="opt">(optional)</span><input class="input" name="phone" value="${v("phone")}" maxlength="60" inputmode="tel"></label>
-      <label class="field">Email <span class="opt">(optional)</span><input class="input" name="email" type="email" value="${v("email")}" maxlength="200"></label>
-      <label class="field">City <span class="opt">(optional)</span><input class="input" name="city" value="${v("city")}" maxlength="120"></label>
-      <label class="field">TIN <span class="opt">(optional)</span><input class="input" name="tin" value="${v("tin")}" maxlength="40"></label>
-      <label class="field span2">Address <span class="opt">(optional)</span><input class="input" name="address" value="${v("address")}" maxlength="300"></label>
-      <label class="field span2">Notes <span class="opt">(optional)</span><textarea class="input" name="notes" rows="2" maxlength="1000" placeholder="Payment terms, delivery instructions, office hours">${v("notes")}</textarea></label>
+      <label class="field"><span>Contact person <span class="opt">(optional)</span></span><input class="input" name="contact_person" value="${v("contact_person")}" maxlength="200"></label>
+      <label class="field"><span>Phone <span class="opt">(optional)</span></span><input class="input" name="phone" value="${v("phone")}" maxlength="60" inputmode="tel"></label>
+      <label class="field"><span>Email <span class="opt">(optional)</span></span><input class="input" name="email" type="email" value="${v("email")}" maxlength="200"></label>
+      <label class="field"><span>City <span class="opt">(optional)</span></span><input class="input" name="city" value="${v("city")}" maxlength="120"></label>
+      <label class="field"><span>TIN <span class="opt">(optional)</span></span><input class="input" name="tin" value="${v("tin")}" maxlength="40"></label>
+      <label class="field span2"><span>Address <span class="opt">(optional)</span></span><input class="input" name="address" value="${v("address")}" maxlength="300"></label>
+      <label class="field span2"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000" placeholder="Payment terms, delivery instructions, office hours">${v("notes")}</textarea></label>
     </div></form>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ct-save">${c ? "Save changes" : "Add contact"}</button></div>`, "medium");
   const form = $("#ct-form", m.el);
