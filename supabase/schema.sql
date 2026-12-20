@@ -262,6 +262,13 @@ create policy "versions: admin delete" on public.document_versions
   for delete to authenticated
   using (public.is_admin());
 
+-- Table access for signed-in users (rows are still filtered by the rules above).
+-- Needed when "Grant API access to new tables automatically" was left off.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.profiles, public.documents, public.document_versions to authenticated;
+revoke all on public.profiles, public.documents, public.document_versions from anon;
+grant execute on function public.is_admin(), public.is_active() to authenticated;
+
 -- ---------------------------------------------------------------------
 -- 5. File storage bucket (private) and its rules
 --    Files are stored as:  <employee id>/<document id>/<random id>.<ext>
