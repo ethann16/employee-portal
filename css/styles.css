@@ -494,3 +494,5 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14
 .opt { font-weight: 400; color: var(--faint); font-size: .92em; }
 .brand-logo { overflow: hidden; background: #111c3a; }
 .brand-logo img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.section-mini { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #8a6d2b; margin: 4px 0 10px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.bid-fields[hidden] { display: none; }

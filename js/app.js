@@ -45,6 +45,7 @@ const state = {
   profiles: [],
   logbook: [],
   contacts: [],
+  permits: [],
   view: null,
   tab: "months",
   empTab: "files",
@@ -139,6 +140,7 @@ const ICONS = {
   files: '<path d="M8 3h7l4 4v11a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M15 3v4h4"/><path d="M4 7v13a1 1 0 0 0 1 1h10"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   contacts: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17a4.5 4.5 0 0 1 9 0"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
 };
@@ -250,6 +252,7 @@ function teardown() {
   state.docs = [];
   state.logbook = [];
   state.contacts = [];
+  state.permits = [];
   state.profiles = [];
   state.queue = [];
   state.view = null;
@@ -264,12 +267,14 @@ async function loadData() {
     .select("*, owner:profiles!documents_owner_id_fkey(id, full_name, email, avatar_url), versions:document_versions!document_versions_document_id_fkey(*)")
     .order("updated_at", { ascending: false });
   const isAdmin = state.profile?.role === "admin";
-  const [docsRes, profRes, lbRes, ctRes] = await Promise.all([
+  const [docsRes, profRes, lbRes, ctRes, pmRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
     sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000),
     sb.from("contacts").select("*").order("name").limit(5000),
+    sb.from("permits").select("*").order("expires_on", { nullsFirst: false }).limit(1000),
   ]);
+  if (pmRes.error) console.error(pmRes.error); else state.permits = pmRes.data || [];
   if (ctRes.error) console.error(ctRes.error); else state.contacts = ctRes.data || [];
   if (lbRes.error) console.error(lbRes.error); else state.logbook = lbRes.data || [];
   if (docsRes.error) { console.error(docsRes.error); toast(`Could not load files: ${docsRes.error.message}`, "error"); return; }
@@ -296,6 +301,7 @@ function subscribeLive() {
     .on("postgres_changes", { event: "*", schema: "public", table: "documents" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "logbook_entries" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () => scheduleRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "permits" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "document_versions" }, (p) => {
       const v = p.new;
       if (p.eventType === "INSERT" && v && v.owner_id !== state.profile?.id && state.profile?.role === "admin") {
@@ -623,7 +629,13 @@ const CONTACT_KINDS = ["Agency", "School", "Supplier", "Customer", "Other"];
 const RECEIVABLE_TYPES = ["Purchase Order", "Delivery", "Invoice"];
 const PAYABLE_TYPES = ["Procurement", "Expense"];
 const CLOSED_STATUSES = ["Paid", "Completed", "Cancelled", "Lost"];
-const balanceOf = (e) => (CLOSED_STATUSES.includes(e.status) || e.amount == null ? 0 : Math.max(0, (+e.amount || 0) - (+e.amount_paid || 0)));
+const balanceOf = (e) => (CLOSED_STATUSES.includes(e.status) || e.amount == null ? 0 : Math.max(0, (+e.amount || 0) - (+e.amount_paid || 0) - (+e.amount_withheld || 0)));
+const BID_TYPES = ["Bid", "Quotation"];
+const BID_DATES = [["prebid_at", "Pre-bid"], ["deadline_at", "Submission"], ["opening_at", "Opening"]];
+const isOpenBid = (e) => BID_TYPES.includes(e.entry_type) && !["Cancelled", "Lost", "Awarded", "Completed"].includes(e.status);
+const nextBidDate = (e) => BID_DATES.map(([k, l]) => ({ at: e[k], label: l })).filter((x) => x.at && new Date(x.at) >= new Date(Date.now() - 12 * 3600e3)).sort((a, b) => new Date(a.at) - new Date(b.at))[0] || null;
+const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const isReceivable = (e) => RECEIVABLE_TYPES.includes(e.entry_type) && balanceOf(e) > 0;
 const isPayable = (e) => PAYABLE_TYPES.includes(e.entry_type) && balanceOf(e) > 0;
 const daysUntil = (d) => (d ? Math.round((new Date(d + "T00:00:00") - new Date(localDay(new Date().toISOString()) + "T00:00:00")) / 86400000) : null);
@@ -785,7 +797,7 @@ function renderEmployee() {
 
 function renderEmployeeTabs() {
   const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span> <span class="count">${n}</span></button>`;
-  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length);
+  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length);
 }
 
 function renderEmployeeTab() {
@@ -793,6 +805,7 @@ function renderEmployeeTab() {
   const body = $("#emp-body");
   if (state.empTab === "logbook") return renderLogbookPanel(body);
   if (state.empTab === "directory") return renderDirectoryPanel(body);
+  if (state.empTab === "permits") return renderPermitsPanel(body);
   renderMyFilesPanel(body);
 }
 
@@ -833,7 +846,7 @@ function renderMyFilesPanel(body) {
 function updateEmployee() {
   if (!$("#emp-tabs")) return;
   renderEmployeeTabs();
-  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else updateEmployeeFiles();
+  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else updateEmployeeFiles();
 }
 
 function addToQueue(files, targetDocId = "") {
@@ -975,8 +988,8 @@ function renderAdmin() {
   state.view = "admin";
   const want = new URLSearchParams(location.search).get("tab");
   if (want) {
-    if (want === "receivables") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" }); state.tab = "logbook"; }
-    else if (["months", "all", "mine", "logbook", "directory", "employees", "trash"].includes(want)) state.tab = want;
+    if (want === "receivables" || want === "bids") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: want === "bids" ? "bids" : "receivable" }); state.tab = "logbook"; }
+    else if (["months", "all", "mine", "logbook", "directory", "permits", "employees", "trash"].includes(want)) state.tab = want;
     history.replaceState(null, "", location.pathname);
   }
   appEl.innerHTML = `${topbar()}
@@ -997,6 +1010,7 @@ function renderAdmin() {
     addToQueue(files, docId);
   });
   $("#stats").addEventListener("click", (e) => {
+    if (e.target.closest("[data-backup]")) return downloadBackup();
     if (!e.target.closest("[data-goto-receivables]")) return;
     Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" });
     state.tab = "logbook"; renderAdminTab();
@@ -1016,6 +1030,7 @@ function updateAdmin() {
   else if (state.tab === "all") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
   else if (state.tab === "logbook") updateLogbook();
   else if (state.tab === "directory") updateDirectory();
+  else if (state.tab === "permits") updatePermits();
   else if (state.tab === "mine") updateEmployeeFiles();
   else if (state.tab === "employees") renderEmployeesPanel();
   else if (state.tab === "trash") renderTrashPanel();
@@ -1034,7 +1049,7 @@ function renderStats() {
     <div class="card stat"><div class="label">Documents in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${thisMonth}</div><div class="sub">${active.length} documents in total</div></div>
     <div class="card stat"><div class="label">Uploads today</div><div class="value">${uploadsToday}</div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</div></div>
     <div class="card stat clickable" data-goto-receivables title="Open unpaid invoices in the logbook"><div class="label">Unpaid by customers</div><div class="value">${money(state.logbook.filter(isReceivable).reduce((s, e) => s + balanceOf(e), 0))}</div><div class="sub">${(() => { const od = state.logbook.filter((e) => isReceivable(e) && isOverdue(e)).length; return od ? `<span class="danger-text">${od} overdue</span> · ` : ""; })()}${pending ? `${pending} ${pending === 1 ? "person" : "people"} waiting for approval` : "No one waiting for approval"}</div></div>
-    <div class="card stat"><div class="label">Storage used (free plan)</div><div class="value">${fmtSize(used)}</div><div class="sub">${pct.toFixed(1)}% of 1 GB</div>
+    <div class="card stat"><div class="label">Storage used (free plan)</div><div class="value">${fmtSize(used)}</div><div class="sub">${pct.toFixed(1)}% of 1 GB · <button class="link-btn" data-backup>Back up</button></div>
       <div class="meter ${pct > 90 ? "full" : pct > 70 ? "warn" : ""}"><span style="width:${Math.max(pct, 0.5)}%"></span></div></div>`;
 }
 
@@ -1043,11 +1058,11 @@ function renderTabs() {
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
   const tab = (key, ic, label, short, count, alert = false, extra = "") => `<button class="tab ${extra} ${state.tab === key ? "active" : ""}" data-tab="${key}">${icon(ic)}<span class="tab-label" data-short="${short}">${label}</span>${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
-  const secondaryActive = ["directory", "employees", "trash"].includes(state.tab);
+  const secondaryActive = ["directory", "permits", "employees", "trash"].includes(state.tab);
   $("#tabs").innerHTML = tab("months", "calendar", "Months", "Months", null) + tab("all", "files", "All files", "All files", active) + tab("mine", "upload", "My files", "Upload", myDocs().length)
     + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length)
-    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary")
-    + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${pending ? `<span class="count alert">${pending}</span>` : ""}</button>`;
+    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("permits", "shield", "Permits", "Permits", state.permits.length, permitAlerts() > 0, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary")
+    + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${pending + permitAlerts() ? `<span class="count alert">${pending + permitAlerts()}</span>` : ""}</button>`;
 }
 
 function openMoreSheet() {
@@ -1057,8 +1072,10 @@ function openMoreSheet() {
     <div class="modal-head"><h2>More</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
     <div class="modal-body sheet-list">
       ${item("directory", "contacts", "Directory", `${state.contacts.length} agencies, schools and suppliers`)}
+      ${item("permits", "shield", "Permits and certificates", permitAlerts() ? `${permitAlerts()} expired or expiring within 30 days` : `${state.permits.length} tracked`)}
       ${item("employees", "users", "Employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people`)}
       ${item("trash", "trash", "Trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`)}
+      <button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>
       <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app and turn on notifications</div></div></button>
     </div>`);
   m.el.addEventListener("click", (e) => {
@@ -1066,6 +1083,7 @@ function openMoreSheet() {
     if (!b) return;
     m.close();
     if (b.dataset.go === "app") return openAppDialog();
+    if (b.dataset.go === "backup") return downloadBackup();
     state.tab = b.dataset.go; renderAdminTab(); window.scrollTo(0, 0);
   });
 }
@@ -1077,6 +1095,7 @@ function renderAdminTab() {
   if (state.tab === "months") return renderMonthsPanel(body);
   if (state.tab === "logbook") return renderLogbookPanel(body);
   if (state.tab === "directory") return renderDirectoryPanel(body);
+  if (state.tab === "permits") return renderPermitsPanel(body);
   if (state.tab === "mine") return renderMyFilesPanel(body);
   if (state.tab === "all") {
     const f = state.filters;
@@ -1286,13 +1305,16 @@ function promptNote(doc) {
   });
 }
 
-function downloadCsv(header, rows, name) {
+function csvText(header, rows) {
   const cell = (v) => {
     const s = String(v ?? "");
     return `"${(/^[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`;
   };
-  const lines = [header.map(cell).join(","), ...rows.map((r) => r.map(cell).join(","))];
-  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv" });
+  return "\ufeff" + [header.map(cell).join(","), ...rows.map((r) => r.map(cell).join(","))].join("\r\n");
+}
+
+function downloadCsv(header, rows, name) {
+  const blob = new Blob([csvText(header, rows)], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `${name}-${localDay(new Date().toISOString())}.csv`;
@@ -1311,7 +1333,7 @@ function exportDocsCsv(rows, name) {
 // ---------------------------------------------------------------------
 // Agency logbook (shared by employees and the administrator)
 // ---------------------------------------------------------------------
-const LB_VIEWS = [["", "All entries"], ["receivable", "Unpaid by customers"], ["payable", "Owed to suppliers"], ["due", "Due in 14 days / overdue"]];
+const LB_VIEWS = [["", "All entries"], ["bids", "Open bids"], ["receivable", "Unpaid by customers"], ["payable", "Owed to suppliers"], ["due", "Due in 14 days / overdue"]];
 
 function renderLogbookPanel(body) {
   const admin = state.profile.role === "admin";
@@ -1362,8 +1384,10 @@ function filteredLogbook(ignoreView = false) {
   if (f.person) rows = rows.filter((e) => e.created_by === f.person);
   if (f.view === "receivable") rows = rows.filter(isReceivable);
   if (f.view === "payable") rows = rows.filter(isPayable);
+  if (f.view === "bids") rows = rows.filter(isOpenBid);
   if (f.view === "due") rows = rows.filter((e) => balanceOf(e) > 0 && e.due_date && daysUntil(e.due_date) <= 14);
-  if (q) rows = rows.filter((e) => [e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  if (q) rows = rows.filter((e) => [e.philgeps_ref, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  if (f.view === "bids") return rows.sort((a, b) => (nextBidDate(a)?.at || "9999").localeCompare(nextBidDate(b)?.at || "9999"));
   if (f.view) return rows.sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
   return rows.sort((a, b) => (b.entry_date || "").localeCompare(a.entry_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
 }
@@ -1374,6 +1398,15 @@ function dueHtml(e) {
   const open = balanceOf(e) > 0;
   const hint = !open ? "" : n < 0 ? `<div class="danger-text small">${-n} day${n === -1 ? "" : "s"} overdue</div>` : n <= 7 ? `<div class="warn-text small">${n === 0 ? "due today" : `in ${n} day${n === 1 ? "" : "s"}`}</div>` : "";
   return `${esc(fmtDay(e.due_date))}${hint}`;
+}
+
+function bidDatesHtml(e) {
+  if (!BID_TYPES.includes(e.entry_type)) return "";
+  return BID_DATES.filter(([k]) => e[k]).map(([k, l]) => {
+    const days = Math.floor((new Date(e[k]) - new Date()) / 86400000);
+    const soon = isOpenBid(e) && new Date(e[k]) > new Date() && days <= 3;
+    return `<div class="small ${soon ? "warn-text" : "muted"}">${l}: ${esc(fmtDateTime(e[k]))}</div>`;
+  }).join("");
 }
 
 function updateLogbook() {
@@ -1399,11 +1432,11 @@ function updateLogbook() {
   const overdue = recv.filter(isOverdue).length;
   const period = state.lbFilters.month ? monthLabel(state.lbFilters.month) : "All months";
   $("#lb-stats").innerHTML = `
-    <div class="card stat"><div class="label">Collected · ${esc(period)}</div><div class="value">${money(collected)}</div><div class="sub">${of(["Collection"]).length} collections</div></div>
+    <div class="card stat"><div class="label">Collected · ${esc(period)}</div><div class="value">${money(collected)}</div><div class="sub">${of(["Collection"]).length} collections${(() => { const w = total(periodRows, "amount_withheld"); return w ? ` · ${money(w)} tax withheld (BIR 2307)` : ""; })()}</div></div>
     <div class="card stat"><div class="label">Procurements + expenses · ${esc(period)}</div><div class="value">${money(spent)}</div><div class="sub">Net ${money(collected - spent)}</div></div>
     <div class="card stat"><div class="label">Unpaid by customers</div><div class="value">${money(total(recv.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${recv.length} open${overdue ? ` · <span class="danger-text">${overdue} overdue</span>` : ""}</div></div>
     <div class="card stat"><div class="label">Owed to suppliers</div><div class="value">${money(total(pay.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${pay.length} unpaid bill${pay.length === 1 ? "" : "s"}</div></div>
-    <div class="card stat"><div class="label">Bids · ${esc(period)}</div><div class="value">${bids.length}</div><div class="sub">${won + lost ? `${won} won, ${lost} lost (${Math.round((won / (won + lost)) * 100)}% win rate)` : `Total bid prices ${money(total(bids, "bid_price"))}`}</div></div>
+    <div class="card stat"><div class="label">Bids · ${esc(period)}</div><div class="value">${bids.length}</div><div class="sub">${won + lost ? `${won} won, ${lost} lost (${Math.round((won / (won + lost)) * 100)}% win rate)` : `Total bid prices ${money(total(bids, "bid_price"))}`}${(() => { const nb = state.logbook.filter(isOpenBid).map((e) => ({ e, d: nextBidDate(e) })).filter((x) => x.d && new Date(x.d.at) > new Date()).sort((a, b) => new Date(a.d.at) - new Date(b.d.at))[0]; return nb ? `<div class="warn-text">Next: ${esc(nb.d.label)} ${esc(fmtDateTime(nb.d.at))}</div>` : ""; })()}</div></div>
     <div class="card stat"><div class="label">Schools · Cities</div><div class="value">${new Set(periodRows.map((e) => (e.school || "").trim().toLowerCase()).filter(Boolean)).size} · ${new Set(periodRows.map((e) => (e.city || "").trim().toLowerCase()).filter(Boolean)).size}</div><div class="sub">${rows.length} entries shown</div></div>`;
   $("#lb-foot").textContent = `${rows.length} of ${state.logbook.length} entries`;
   if (!rows.length) {
@@ -1419,10 +1452,10 @@ function updateLogbook() {
       <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.supplier)}</td><td>${esc(e.city)}</td>
       <td class="nowrap">${esc(e.contact_number)}</td><td class="nowrap">${esc(e.reference_no)}</td>
       <td class="small" style="max-width:240px">${esc(e.description)}${e.notes ? `<div class="faint">${esc(e.notes)}</div>` : ""}</td>
-      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.amount_paid))}</td>
+      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.amount_paid))}${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax withheld</div>` : ""}</td>
       <td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>
-      <td class="nowrap">${dueHtml(e)}</td>
-      <td class="num nowrap">${esc(money(e.bid_price))}</td>
+      <td class="nowrap">${dueHtml(e)}${bidDatesHtml(e)}</td>
+      <td class="num nowrap">${esc(money(e.bid_price))}${e.abc ? `<div class="small faint">ABC ${esc(money(e.abc))}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>
       <td><span class="badge lbs-${slug(e.status)}">${esc(e.status)}</span></td>
       ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
       <td class="actions">
@@ -1444,7 +1477,7 @@ function suggestions(field, kind) {
 }
 
 function openLogbookForm(entry = null, copyFrom = null) {
-  const base = copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, status: "Open" } : null;
+  const base = copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, amount_withheld: null, prebid_at: null, deadline_at: null, opening_at: null, status: "Open" } : null;
   const e = entry || base || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
   const v = (k) => esc(e[k] ?? "");
   const m = openModal(`
@@ -1465,10 +1498,23 @@ function openLogbookForm(entry = null, copyFrom = null) {
         <label class="field"><span>Reference / PO / OR / invoice no. <span class="opt">(optional)</span></span><input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
         <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Total of this entry"></label>
         <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="number" step="0.01" min="0" value="${v("amount_paid")}" placeholder="For invoices, POs and bills"></label>
+        <label class="field"><span>Tax withheld by buyer (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_withheld" type="number" step="0.01" min="0" value="${v("amount_withheld")}" placeholder="e.g. 5% VAT + 1% EWT kept by the agency"></label>
         <label class="field"><span>Due date <span class="opt">(optional)</span></span><input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
-        <label class="field"><span>Bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
+        <div class="span2 bid-fields" ${BID_TYPES.includes(e.entry_type) ? "" : "hidden"}>
+          <div class="section-mini">PhilGEPS bid details</div>
+          <div class="form-grid">
+            <label class="field"><span>PhilGEPS reference no. <span class="opt">(optional)</span></span><input class="input" name="philgeps_ref" value="${v("philgeps_ref")}" maxlength="60" inputmode="numeric"></label>
+            <label class="field"><span>ABC, approved budget (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="abc" type="number" step="0.01" min="0" value="${v("abc")}"></label>
+            <label class="field"><span>Your bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
+            <label class="field"><span>Bid security (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_security" type="number" step="0.01" min="0" value="${v("bid_security")}"></label>
+            <label class="field"><span>Pre-bid conference <span class="opt">(optional)</span></span><input class="input" name="prebid_at" type="datetime-local" value="${esc(toLocalInput(e.prebid_at))}"></label>
+            <label class="field"><span>Submission deadline <span class="opt">(optional)</span></span><input class="input" name="deadline_at" type="datetime-local" value="${esc(toLocalInput(e.deadline_at))}"></label>
+            <label class="field"><span>Bid opening <span class="opt">(optional)</span></span><input class="input" name="opening_at" type="datetime-local" value="${esc(toLocalInput(e.opening_at))}"></label>
+            <div class="field small muted" style="align-self:end">You'll get a phone reminder at 8:00 AM up to 3 days before each date.</div>
+          </div>
+        </div>
         <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <div class="field small muted" style="align-self:end">Balance is worked out for you: amount minus paid, until the status is Paid, Completed, Lost or Cancelled.</div>
+        <div class="field small muted" style="align-self:end">Balance is worked out for you: amount minus paid minus tax withheld, until the status is Paid, Completed, Lost or Cancelled.</div>
         <label class="field span2"><span>Description <span class="opt">(optional)</span></span><input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="Items, quantities, what was collected, procured or bid on"></label>
         <label class="field span2"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
       </div>
@@ -1476,6 +1522,7 @@ function openLogbookForm(entry = null, copyFrom = null) {
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lb-save">${entry ? "Save changes" : "Add entry"}</button></div>`, "medium");
   const form = $("#lb-form", m.el);
   form.querySelector("[name=agency]").focus();
+  form.entry_type.addEventListener("change", () => { $(".bid-fields", m.el).hidden = !BID_TYPES.includes(form.entry_type.value); });
   // Picking a known name fills in the city and phone from the directory.
   form.addEventListener("change", (ev) => {
     if (!["agency", "school", "supplier"].includes(ev.target.name)) return;
@@ -1490,7 +1537,9 @@ function openLogbookForm(entry = null, copyFrom = null) {
     const rec = Object.fromEntries(["entry_date", "entry_type", "agency", "school", "supplier", "city", "contact_number", "reference_no", "status", "description"].map((k) => [k, String(fd.get(k) || "").trim()]));
     rec.notes = String(fd.get("notes") || "").trim() || null;
     rec.due_date = String(fd.get("due_date") || "") || null;
-    for (const k of ["amount", "amount_paid", "bid_price"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
+    for (const k of ["amount", "amount_paid", "amount_withheld", "bid_price", "abc", "bid_security"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
+    rec.philgeps_ref = String(fd.get("philgeps_ref") || "").trim();
+    for (const [k] of BID_DATES) { const raw = String(fd.get(k) || ""); rec[k] = raw ? new Date(raw).toISOString() : null; }
     const btn = $("#lb-save", m.el);
     btn.disabled = true;
     const res = entry
@@ -1516,9 +1565,9 @@ async function onLogbookAction(ev) {
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
   if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
   if (b.dataset.lb === "paid") {
-    const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money(entry.amount))} and the status becomes Paid.`, confirmText: "Mark paid" });
+    const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money((+entry.amount || 0) - (+entry.amount_withheld || 0)))}${entry.amount_withheld ? ` (after ${esc(money(entry.amount_withheld))} tax withheld)` : ""} and the status becomes Paid.`, confirmText: "Mark paid" });
     if (!ok) return;
-    const { error } = await sb.from("logbook_entries").update({ amount_paid: entry.amount, status: "Paid" }).eq("id", entry.id);
+    const { error } = await sb.from("logbook_entries").update({ amount_paid: Math.max(0, (+entry.amount || 0) - (+entry.amount_withheld || 0)), status: "Paid" }).eq("id", entry.id);
     if (error) return toast(error.message, "error");
     toast("Marked as paid", "success");
     await loadData(); return refreshView();
@@ -1535,9 +1584,13 @@ async function onLogbookAction(ev) {
   await loadData(); refreshView();
 }
 
+function logbookCsv(list) {
+  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Description", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Encoded by"],
+    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.description, e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name])];
+}
+
 function exportLogbookCsv() {
-  downloadCsv(["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "Description", "Amount", "Paid", "Balance", "Due date", "Bid price", "Status", "Notes", "Encoded by"],
-    filteredLogbook().map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.amount ?? "", e.amount_paid ?? "", balanceOf(e) || "", e.due_date || "", e.bid_price ?? "", e.status, e.notes, e.created_by_name]),
+  downloadCsv(...logbookCsv(filteredLogbook()),
     "agency-logbook");
 }
 
@@ -1660,6 +1713,173 @@ async function onContactAction(ev) {
   if (error) return toast(error.message, "error");
   toast("Contact deleted", "success");
   await loadData(); refreshView();
+}
+
+// ---------------------------------------------------------------------
+// Permits and certificates (expiry tracking)
+// ---------------------------------------------------------------------
+const PERMIT_SUGGESTIONS = ["PhilGEPS Certificate of Registration (Platinum)", "Mayor's / Business Permit", "BIR Tax Clearance", "BIR Certificate of Registration (Form 2303)",
+  "DTI Business Name Registration", "SEC Registration", "Audited Financial Statements", "Latest Income Tax Return", "Omnibus Sworn Statement",
+  "Net Financial Contracting Capacity (NFCC)", "Barangay Clearance", "Fire Safety Inspection Certificate", "Sanitary Permit", "PCAB License"];
+const permitDays = (p) => (p.expires_on ? daysUntil(p.expires_on) : null);
+const permitAlerts = () => state.permits.filter((p) => { const d = permitDays(p); return d != null && d <= 30; }).length;
+function permitBadge(p) {
+  const d = permitDays(p);
+  if (d == null) return `<span class="badge">No expiry date</span>`;
+  if (d < 0) return `<span class="badge b-needs_changes">Expired ${-d} day${d === -1 ? "" : "s"} ago</span>`;
+  if (d === 0) return `<span class="badge b-needs_changes">Expires today</span>`;
+  if (d <= 30) return `<span class="badge lbs-Pending">Expires in ${d} day${d === 1 ? "" : "s"}</span>`;
+  return `<span class="badge b-approved">Valid</span>`;
+}
+
+function renderPermitsPanel(body) {
+  const admin = state.profile.role === "admin";
+  body.innerHTML = `<div class="stats" id="pm-stats"></div>
+    <section class="card">
+      <div class="card-head"><h2>Permits and certificates</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="pm-export">${icon("csv")} Export</button>
+          ${admin ? `<button class="btn primary" id="pm-add">${icon("plus")} Add permit</button>` : ""}
+        </div></div>
+      <p class="small muted" style="padding:0 18px">Keep your PhilGEPS eligibility documents current. ${admin ? "You'll get a phone reminder 30, 14, 7, 3 and 1 days before each one expires." : "Only the administrator can change this list."}</p>
+      <div class="table-wrap" id="pm-table"></div>
+    </section>`;
+  if (admin) $("#pm-add").addEventListener("click", () => openPermitForm());
+  $("#pm-export").addEventListener("click", () => downloadCsv(...permitsCsv(), "permits"));
+  $("#pm-table").addEventListener("click", onPermitAction);
+  updatePermits();
+}
+
+function permitsCsv() {
+  return [["Document", "Issued by", "Number", "Issued on", "Expires on", "Status", "Linked file", "Notes"],
+    state.permits.map((p) => [p.name, p.issuer, p.number, p.issued_on || "", p.expires_on || "", permitBadge(p).replace(/<[^>]+>/g, ""), state.docs.find((d) => d.id === p.document_id)?.title || "", p.notes])];
+}
+
+function updatePermits() {
+  const wrap = $("#pm-table");
+  if (!wrap) return;
+  const admin = state.profile.role === "admin";
+  const list = [...state.permits].sort((a, b) => (a.expires_on || "9999").localeCompare(b.expires_on || "9999"));
+  const expired = list.filter((p) => permitDays(p) != null && permitDays(p) < 0).length;
+  const soon = list.filter((p) => { const d = permitDays(p); return d != null && d >= 0 && d <= 30; }).length;
+  $("#pm-stats").innerHTML = `
+    <div class="card stat"><div class="label">Expired</div><div class="value ${expired ? "danger-text" : ""}">${expired}</div><div class="sub">Renew these before your next bid</div></div>
+    <div class="card stat"><div class="label">Expiring within 30 days</div><div class="value ${soon ? "warn-text" : ""}">${soon}</div><div class="sub">${list.length} documents tracked</div></div>`;
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty">${icon("shield")}<div>No permits yet.${admin ? " Click “Add permit” and enter your Mayor's permit, PhilGEPS certificate, tax clearance and other documents with their expiry dates." : ""}</div></div>`;
+    return;
+  }
+  wrap.innerHTML = `<table class="data"><thead><tr><th>Document</th><th>Status</th><th>Expires</th><th>Issued by</th><th>Number</th><th>File</th><th></th></tr></thead><tbody>
+    ${list.map((p) => { const doc = state.docs.find((d) => d.id === p.document_id); return `<tr class="${permitDays(p) != null && permitDays(p) < 0 ? "overdue" : ""}">
+      <td><b>${esc(p.name)}</b>${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ""}</td>
+      <td>${permitBadge(p)}</td>
+      <td class="nowrap">${esc(fmtDay(p.expires_on))}</td>
+      <td>${esc(p.issuer)}</td><td class="nowrap">${esc(p.number)}</td>
+      <td>${doc ? `<button class="link-btn" data-pm="file" data-id="${p.id}">${esc(doc.title)}</button>` : ""}</td>
+      <td class="actions">${admin ? `<button class="icon-btn" data-pm="edit" data-id="${p.id}" title="Edit">${icon("edit")}</button><button class="icon-btn danger" data-pm="delete" data-id="${p.id}" title="Delete">${icon("trash")}</button>` : ""}</td>
+    </tr>`; }).join("")}</tbody></table>`;
+}
+
+function openPermitForm(p = null) {
+  const e = p || {};
+  const v = (k) => esc(e[k] ?? "");
+  const docs = state.docs.filter((d) => !d.deleted_at).sort((a, b) => (a.category === "Contracts & Permits" ? -1 : 0) - (b.category === "Contracts & Permits" ? -1 : 0) || a.title.localeCompare(b.title));
+  const m = openModal(`
+    <div class="modal-head">${icon("shield")}<h2>${p ? "Edit permit" : "Add permit"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <form class="modal-body" id="pm-form"><datalist id="dl-permits">${PERMIT_SUGGESTIONS.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+      <div class="form-grid">
+        <label class="field span2">Document name<input class="input" name="name" list="dl-permits" value="${v("name")}" maxlength="200" required placeholder="e.g. Mayor's / Business Permit"></label>
+        <label class="field"><span>Expires on <span class="opt">(optional)</span></span><input class="input" type="date" name="expires_on" value="${v("expires_on")}"></label>
+        <label class="field"><span>Issued on <span class="opt">(optional)</span></span><input class="input" type="date" name="issued_on" value="${v("issued_on")}"></label>
+        <label class="field"><span>Issued by <span class="opt">(optional)</span></span><input class="input" name="issuer" value="${v("issuer")}" maxlength="200" placeholder="e.g. City of Manila, BIR RDO 33"></label>
+        <label class="field"><span>Permit / certificate no. <span class="opt">(optional)</span></span><input class="input" name="number" value="${v("number")}" maxlength="100"></label>
+        <label class="field span2"><span>Scanned copy <span class="opt">(optional)</span></span><select class="select" name="document_id"><option value="">None. Upload it first in My files, then pick it here</option>
+          ${docs.map((d) => `<option value="${d.id}" ${d.id === e.document_id ? "selected" : ""}>${esc(d.title)} · ${esc(d.category)}, ${esc(monthShort(monthKeyOf(d.period_month)))}</option>`).join("")}</select></label>
+        <label class="field span2"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000" placeholder="Where to renew, requirements, fees">${v("notes")}</textarea></label>
+      </div></form>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pm-save">${p ? "Save changes" : "Add permit"}</button></div>`, "medium");
+  const form = $("#pm-form", m.el);
+  form.name.focus();
+  const save = async () => {
+    if (!form.reportValidity()) return;
+    const fd = new FormData(form);
+    const rec = { name: String(fd.get("name")).trim(), issuer: String(fd.get("issuer") || "").trim(), number: String(fd.get("number") || "").trim(),
+      issued_on: fd.get("issued_on") || null, expires_on: fd.get("expires_on") || null, document_id: fd.get("document_id") || null, notes: String(fd.get("notes") || "").trim() || null };
+    const btn = $("#pm-save", m.el); btn.disabled = true;
+    const res = p ? await sb.from("permits").update(rec).eq("id", p.id) : await sb.from("permits").insert({ ...rec, created_by: state.profile.id });
+    btn.disabled = false;
+    if (res.error) return toast(res.error.message, "error");
+    m.close(); toast(p ? "Permit updated" : "Permit added", "success");
+    await loadData(); refreshView();
+  };
+  $("#pm-save", m.el).addEventListener("click", save);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); save(); });
+}
+
+async function onPermitAction(ev) {
+  const b = ev.target.closest("[data-pm]");
+  if (!b) return;
+  const p = state.permits.find((x) => x.id === b.dataset.id);
+  if (!p) return;
+  if (b.dataset.pm === "edit") return openPermitForm(p);
+  if (b.dataset.pm === "file") { const doc = state.docs.find((d) => d.id === p.document_id); if (doc?.latest) return previewVersion(doc, doc.latest); return toast("That file is no longer available", "error"); }
+  const ok = await confirmDialog({ title: `Delete ${esc(p.name)}?`, body: "The linked file is not deleted. This can't be undone.", confirmText: "Delete", danger: true });
+  if (!ok) return;
+  const { error } = await sb.from("permits").delete().eq("id", p.id);
+  if (error) return toast(error.message, "error");
+  toast("Permit deleted", "success"); await loadData(); refreshView();
+}
+
+// ---------------------------------------------------------------------
+// Backup: one zip with every file version and every list as CSV
+// ---------------------------------------------------------------------
+const BACKUP_KEY = "imes-last-backup";
+function backupAge() {
+  const t = localStorage.getItem(BACKUP_KEY);
+  if (!t) return "Never downloaded on this device. Do this once a week.";
+  const days = Math.floor((Date.now() - +t) / 86400000);
+  return `Last backup ${days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`} on this device`;
+}
+
+async function downloadBackup() {
+  const safe = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 80) || "untitled";
+  const files = state.docs.flatMap((d) => d.versions.map((v) => ({ d, v })));
+  const total = files.reduce((n, x) => n + (x.v.size_bytes || 0), 0);
+  const ok = await confirmDialog({ title: "Download a backup?", body: `This saves one zip file with all ${files.length} file versions (${fmtSize(total)}) plus the logbook, directory, permits and employee lists as spreadsheets. Keep it on your computer or in Google Drive.`, confirmText: "Download" });
+  if (!ok) return;
+  const m = openModal(`<div class="modal-head">${icon("download")}<h2>Preparing backup</h2></div><div class="modal-body"><p id="bk-msg">Loading…</p><div class="meter"><span id="bk-bar" style="width:2%"></span></div></div>`);
+  const msg = $("#bk-msg", m.el), bar = $("#bk-bar", m.el);
+  try {
+    const { default: JSZip } = await import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm");
+    const zip = new JSZip();
+    const day = localDay(new Date().toISOString());
+    const docRows = state.docs.map((d) => [d.owner?.full_name, monthLabel(monthKeyOf(d.period_month)), d.category, d.title, d.latest_version, STATUSES[d.status], d.deleted_at ? "In trash" : "", d.admin_note]);
+    zip.file("documents.csv", csvText(["Employee", "Month", "Folder", "Document", "Versions", "Status", "Trash", "Admin note"], docRows));
+    zip.file("logbook.csv", csvText(...logbookCsv(state.logbook)));
+    zip.file("directory.csv", csvText(["Name", "Kind", "Contact person", "Phone", "Email", "City", "Address", "TIN", "Notes"], state.contacts.map((c) => [c.name, c.kind, c.contact_person, c.phone, c.email, c.city, c.address, c.tin, c.notes])));
+    zip.file("permits.csv", csvText(...permitsCsv()));
+    zip.file("employees.csv", csvText(["Name", "Email", "Role", "Access", "First sign-in"], state.profiles.map((p) => [p.full_name, p.email, p.role, p.status, p.created_at])));
+    zip.file("README.txt", `${COMPANY_NAME} portal backup, ${day}\r\n\r\nfiles/ holds every uploaded file, sorted by month and folder. Older versions end in "v1", "v2" and so on.\r\nThe .csv files open in Excel.\r\n`);
+    let done = 0, failed = 0;
+    for (const { d, v } of files) {
+      const { data, error } = await sb.storage.from(BUCKET).download(v.storage_path);
+      if (error || !data) failed++;
+      else zip.file(`files/${monthKeyOf(d.period_month)} ${MONTH_NAMES[+monthKeyOf(d.period_month).slice(5) - 1] || ""}/${safe(d.category)}/${safe(d.owner?.full_name)} - ${safe(d.title)} v${v.version}.${v.file_ext}`, data);
+      done++;
+      msg.textContent = `Adding files… ${done} of ${files.length}`;
+      bar.style.width = `${Math.max(2, (done / Math.max(1, files.length)) * 90)}%`;
+    }
+    msg.textContent = "Creating the zip file…";
+    const blob = await zip.generateAsync({ type: "blob" }, (meta) => { bar.style.width = `${90 + meta.percent / 10}%`; });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `${safe(COMPANY_NAME)} backup ${day}.zip`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    localStorage.setItem(BACKUP_KEY, String(Date.now()));
+    m.close();
+    toast(failed ? `Backup downloaded, but ${failed} file${failed === 1 ? "" : "s"} could not be added` : "Backup downloaded", failed ? "error" : "success");
+  } catch (e) {
+    m.close(); toast(`Backup failed: ${e.message || e}`, "error");
+  }
 }
 
 // ---------- Employees tab ----------

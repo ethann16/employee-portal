@@ -173,6 +173,14 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 - **Add another admin**: Employees tab → **Make admin**.
 - **Upload your own files as admin**: the **My files** tab works exactly like the employee upload page.
 
+## 5a. PhilGEPS tools
+
+- **Bid tracker:** choose type *Bid* or *Quotation* in the logbook to fill in the PhilGEPS reference number, ABC (approved budget), your bid price, bid security, pre-bid conference, submission deadline and bid opening. The **Open bids** button lists them by the next date. Administrators get an 8:00 AM phone reminder up to 3 days before each date.
+- **Tax withheld:** government buyers usually withhold tax before paying. Enter it in *Tax withheld by buyer* so the balance comes out right. Totals appear on the Collected card (useful for BIR Form 2307).
+- **Permits and certificates:** under More → Permits. Add each eligibility document with its expiry date and, optionally, the scanned copy. Reminders go out 30, 14, 7, 3 and 1 days before expiry, and every Monday once expired.
+- **Backups:** More → **Download a backup** (or *Back up* on the storage card) saves one zip with every file version and all lists as Excel-ready CSV files. Do it weekly; the free plan keeps no backups.
+- **Staying awake:** `.github/workflows/keep-supabase-awake.yml` pings the database every 2 days so the free project never pauses. No setup needed.
+
 ## 5b. Phone app and notifications
 
 - **Install on a phone:** open the portal link. iPhone: Safari → Share → **Add to Home Screen**. Android: Chrome → ⋮ → **Install app**. It gets its own icon and opens full screen. The **Get the app** / bell button in the top bar shows these steps.
@@ -190,6 +198,7 @@ js/config.js                       your Supabase URL + public key (edit this)
 js/app.js                          all app logic: sign-in, uploads, dashboard, live updates
 supabase/schema.sql                database tables, security rules, storage bucket, realtime (full setup)
 supabase/002_months_and_logbook.sql  update for months, folders, the logbook and the directory (only needed if you ran an older schema.sql)
+supabase/004_philgeps.sql          bid dates, withheld tax, permits and their reminders
 supabase/003_notifications.sql     phone notifications: subscriptions, outbox, triggers, daily reminder
 supabase/functions/send-notifications/index.ts   Edge Function that sends the notifications
 manifest.webmanifest, sw.js, icons/   make the site installable as a phone app
