@@ -173,6 +173,8 @@ You'll create three free accounts/settings: Supabase, a Google sign-in key, and 
 - **Add another admin**: Employees tab → **Make admin**.
 - **Upload your own files as admin**: the **My files** tab works exactly like the employee upload page.
 
+There is also a step-by-step **Guide** inside the portal: More → Guide for administrators, and the Guide tab for employees.
+
 ## 5a. PhilGEPS tools
 
 - **Bid tracker:** choose type *Bid* or *Quotation* in the logbook to fill in the PhilGEPS reference number, ABC (approved budget), your bid price, bid security, pre-bid conference, submission deadline and bid opening. The **Open bids** button lists them by the next date. Administrators get an 8:00 AM phone reminder up to 3 days before each date.

@@ -114,6 +114,10 @@ const fileIcon = (ext) => `<div class="file-icon ft-${fileKind(ext)}">${esc(ext 
 const badge = (key, label) => `<span class="badge b-${esc(key)}">${esc(label)}</span>`;
 
 const ICONS = {
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17v.01"/>',
   upload: '<path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   download: '<path d="M12 4v12m0 0-4-4m4 4 4-4"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -796,8 +800,8 @@ function renderEmployee() {
 }
 
 function renderEmployeeTabs() {
-  const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span> <span class="count">${n}</span></button>`;
-  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length);
+  const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span>${n == null ? "" : ` <span class="count">${n}</span>`}</button>`;
+  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length) + tab("guide", "help", "Guide", "Guide", null);
 }
 
 function renderEmployeeTab() {
@@ -806,6 +810,7 @@ function renderEmployeeTab() {
   if (state.empTab === "logbook") return renderLogbookPanel(body);
   if (state.empTab === "directory") return renderDirectoryPanel(body);
   if (state.empTab === "permits") return renderPermitsPanel(body);
+  if (state.empTab === "guide") return renderGuidePanel(body);
   renderMyFilesPanel(body);
 }
 
@@ -846,7 +851,7 @@ function renderMyFilesPanel(body) {
 function updateEmployee() {
   if (!$("#emp-tabs")) return;
   renderEmployeeTabs();
-  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else updateEmployeeFiles();
+  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else if (state.empTab !== "guide") updateEmployeeFiles();
 }
 
 function addToQueue(files, targetDocId = "") {
@@ -989,7 +994,7 @@ function renderAdmin() {
   const want = new URLSearchParams(location.search).get("tab");
   if (want) {
     if (want === "receivables" || want === "bids") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: want === "bids" ? "bids" : "receivable" }); state.tab = "logbook"; }
-    else if (["months", "all", "mine", "logbook", "directory", "permits", "employees", "trash"].includes(want)) state.tab = want;
+    else if (["months", "all", "mine", "logbook", "directory", "permits", "employees", "trash", "guide"].includes(want)) state.tab = want;
     history.replaceState(null, "", location.pathname);
   }
   appEl.innerHTML = `${topbar()}
@@ -1058,10 +1063,10 @@ function renderTabs() {
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
   const tab = (key, ic, label, short, count, alert = false, extra = "") => `<button class="tab ${extra} ${state.tab === key ? "active" : ""}" data-tab="${key}">${icon(ic)}<span class="tab-label" data-short="${short}">${label}</span>${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
-  const secondaryActive = ["directory", "permits", "employees", "trash"].includes(state.tab);
+  const secondaryActive = ["directory", "permits", "employees", "trash", "guide"].includes(state.tab);
   $("#tabs").innerHTML = tab("months", "calendar", "Months", "Months", null) + tab("all", "files", "All files", "All files", active) + tab("mine", "upload", "My files", "Upload", myDocs().length)
     + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length)
-    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("permits", "shield", "Permits", "Permits", state.permits.length, permitAlerts() > 0, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary")
+    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("permits", "shield", "Permits", "Permits", state.permits.length, permitAlerts() > 0, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary") + tab("guide", "help", "Guide", "Guide", null, false, "secondary")
     + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${pending + permitAlerts() ? `<span class="count alert">${pending + permitAlerts()}</span>` : ""}</button>`;
 }
 
@@ -1075,6 +1080,7 @@ function openMoreSheet() {
       ${item("permits", "shield", "Permits and certificates", permitAlerts() ? `${permitAlerts()} expired or expiring within 30 days` : `${state.permits.length} tracked`)}
       ${item("employees", "users", "Employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people`)}
       ${item("trash", "trash", "Trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`)}
+      ${item("guide", "help", "Guide", "How to use the portal, step by step")}
       <button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>
       <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app and turn on notifications</div></div></button>
     </div>`);
@@ -1096,6 +1102,7 @@ function renderAdminTab() {
   if (state.tab === "logbook") return renderLogbookPanel(body);
   if (state.tab === "directory") return renderDirectoryPanel(body);
   if (state.tab === "permits") return renderPermitsPanel(body);
+  if (state.tab === "guide") return renderGuidePanel(body);
   if (state.tab === "mine") return renderMyFilesPanel(body);
   if (state.tab === "all") {
     const f = state.filters;
@@ -1869,6 +1876,177 @@ async function showSheetImport(m, file) {
 
   loadSheet();
   render();
+}
+
+// ---------------------------------------------------------------------
+// Guide: an easy, step-by-step help page for admins and employees
+// ---------------------------------------------------------------------
+const GUIDE = [
+  { id: "start-admin", for: "admin", ic: "flag", title: "First-time setup (do this once)", go: null, body: `
+    <ol class="steps">
+      <li><b>Put the portal on your phone.</b> Open More → <b>Phone app and alerts</b> and follow the steps for your phone.</li>
+      <li><b>Turn on alerts</b> in the same place, so you hear about new uploads and new people.</li>
+      <li><b>Send the link to your employees:</b> <span class="mono">ethann16.github.io/employee-portal</span>. They sign in with Google.</li>
+      <li><b>Approve them</b> in More → <b>Employees</b>. Nobody sees anything until you approve them.</li>
+      <li><b>Add your permits</b> (Mayor's permit, PhilGEPS certificate, tax clearance…) in More → <b>Permits</b> so you get reminders before they expire.</li>
+    </ol>` },
+  { id: "start-emp", for: "employee", ic: "flag", title: "Getting started", go: null, body: `
+    <ol class="steps">
+      <li><b>Sign in with Google.</b> The first time, you'll see "Waiting for approval". Your administrator approves you, then the page opens by itself.</li>
+      <li><b>Put the portal on your phone</b> (optional): tap <b>Get the app</b> (the phone icon at the top).</li>
+      <li><b>Upload your first file</b> in <b>My files</b> (see below).</li>
+    </ol>` },
+  { id: "upload", for: "all", ic: "upload", title: "Upload a file", go: "files", body: `
+    <ol class="steps">
+      <li>Open <b>My files</b><span class="admin-only"> (called <b>Upload</b> on phones)</span>.</li>
+      <li>Tap the big box (on a computer you can also drag files onto it). You can pick several files, or photos from your phone.</li>
+      <li>For each file, choose the <b>month</b> and the <b>folder</b> (Quotations, Purchase Orders, Deliveries…). The name is filled in for you; change it if you like.</li>
+      <li>Add a short note if it helps (optional), then press <b>Upload</b>.</li>
+    </ol>
+    <p class="tip"><b>Good to know:</b> files are never overwritten. Every upload is kept as its own version.</p>` },
+  { id: "version", for: "all", ic: "history", title: "Fix or update a file you already sent", go: "files", body: `
+    <ol class="steps">
+      <li>In <b>My files</b>, find the file in <b>My submissions</b>.</li>
+      <li>Press <b>New version</b> next to it and choose the corrected file.</li>
+      <li>It becomes v2, v3 and so on. The older versions stay in <b>Version history</b> (the clock icon).</li>
+    </ol>` },
+  { id: "status", for: "employee", ic: "check", title: "What the file statuses mean", go: "files", body: `
+    <ul class="plain">
+      <li><span class="badge b-submitted">Submitted</span> Sent. The administrator hasn't looked yet.</li>
+      <li><span class="badge b-reviewed">Reviewed</span> The administrator has seen it.</li>
+      <li><span class="badge b-approved">Approved</span> All good, nothing to do.</li>
+      <li><span class="badge b-needs_changes">Needs changes</span> Read the note under the file name, fix it, then send a <b>New version</b>.</li>
+    </ul>` },
+  { id: "find", for: "admin", ic: "calendar", title: "Find a file", go: "months", body: `
+    <ol class="steps">
+      <li><b>By month:</b> open <b>Months</b>, tap a month, then a folder. Use the arrows to change the year.</li>
+      <li><b>By search:</b> open <b>All files</b> and type a name, a file name or an employee. Narrow it with the Employee, Month, Folder, File type, Status and date filters.</li>
+      <li>Tap a column title (Document, Uploaded…) to sort.</li>
+    </ol>` },
+  { id: "review", for: "admin", ic: "eye", title: "Check, download or remove a file", go: "all", body: `
+    <p>Each file has small buttons on the right:</p>
+    <ul class="plain icons">
+      <li>${icon("eye")} <b>Preview</b>: look at it without downloading (Excel, PDF, pictures, text).</li>
+      <li>${icon("download")} <b>Download</b> the latest version.</li>
+      <li>${icon("history")} <b>Version history</b>: see and download every older version.</li>
+      <li>${icon("folder")} <b>Change month or folder</b> if it was filed in the wrong place.</li>
+      <li>${icon("trash")} <b>Move to trash.</b> Nothing is lost: restore it from More → <b>Trash</b>. Only <b>Delete forever</b> there removes it for good.</li>
+    </ul>
+    <p>Use the <b>Status</b> box to mark a file Reviewed, Approved or <b>Needs changes</b>. With Needs changes you can type a note; the employee sees it under the file.</p>` },
+  { id: "logbook", for: "all", ic: "book", title: "Record something in the logbook", go: "logbook", body: `
+    <p>The logbook is your record of every collection, purchase, bid, delivery and invoice.</p>
+    <ol class="steps">
+      <li>Open <b>Logbook</b> and press <b>New entry</b>.</li>
+      <li>Pick the <b>Type</b> (Collection, Procurement, Bid, Purchase Order…) and the date.</li>
+      <li>Fill in what you know. Anything marked <span class="opt">(optional)</span> can stay empty. Agency and school names you've used before pop up as you type, with their city and number.</li>
+      <li>Press <b>Add entry</b>.</li>
+    </ol>
+    <p class="tip"><b>Shortcuts:</b> the ${icon("plus")} on a row copies it into a new entry, ${icon("edit")} edits it, and ${icon("check")} marks it fully paid.</p>` },
+  { id: "import", for: "all", ic: "upload", title: "Fill the logbook from a file (Import)", go: "logbook", body: `
+    <p>No need to type everything. In <b>Logbook</b>, press <b>Import</b>:</p>
+    <ul class="plain">
+      <li><b>Excel or CSV list:</b> every row becomes an entry. Check the preview, fix any column that matched wrongly, then press <b>Add … entries</b>.</li>
+      <li><b>PhilGEPS bid notice (PDF):</b> a new Bid opens with the reference number, agency, ABC, deadline and opening already filled in. Check it, then press <b>Add entry</b>.</li>
+      <li><b>Notice open on the PhilGEPS website?</b> Select all the text, copy, and paste it under "Or paste the bid notice text".</li>
+    </ul>
+    <p class="tip">A scanned PDF (just a picture) can't be read. Paste the text instead.</p>` },
+  { id: "bids", for: "all", ic: "clock", title: "Track a PhilGEPS bid", go: "logbook", body: `
+    <ol class="steps">
+      <li>Add a logbook entry with Type <b>Bid</b> or <b>Quotation</b> (or use Import with the bid notice).</li>
+      <li>Fill in the PhilGEPS reference, ABC, your bid price and the pre-bid, deadline and opening dates.</li>
+      <li>Press <b>Open bids</b> at the top of the logbook to see every open bid, soonest first.</li>
+      <li>When you hear back, edit the entry and set Status to <b>Awarded</b> or <b>Lost</b>. Your win rate shows on the Bids card.</li>
+    </ol>
+    <p class="tip">Administrators get a phone reminder at 8 AM up to 3 days before each bid date.</p>` },
+  { id: "money", for: "admin", ic: "csv", title: "Keep track of who owes what", go: "logbook", body: `
+    <ul class="plain">
+      <li><b>Unpaid by customers:</b> invoices and deliveries not paid yet. Set a <b>Due date</b> and you'll get a morning alert once it's overdue.</li>
+      <li><b>Owed to suppliers:</b> what you still need to pay.</li>
+      <li><b>Paid part of it?</b> Edit the entry and type the amount in <b>Amount paid so far</b>.</li>
+      <li><b>Tax withheld:</b> government buyers usually withhold tax. Type it in <b>Tax withheld by buyer</b> so the balance is right. The total shows on the Collected card for your BIR 2307.</li>
+      <li><b>Export</b> saves the list you're looking at as a spreadsheet.</li>
+    </ul>` },
+  { id: "directory", for: "all", ic: "contacts", title: "Save agencies, schools and suppliers", go: "directory", body: `
+    <p>The <b>Directory</b><span class="admin-only"> (in More on phones)</span> is your phone book. Add an agency, school, supplier or customer once, with its city, contact person and number. After that it fills itself in when you type the name in the logbook.</p>` },
+  { id: "permits", for: "all", ic: "shield", title: "Permits and certificates", go: "permits", body: `
+    <p>Keep every eligibility document in one place with its expiry date: Mayor's permit, PhilGEPS certificate, tax clearance, DTI, BIR and so on.</p>
+    <ul class="plain">
+      <li class="admin-only">Press <b>Add permit</b>, type the name and expiry date, and attach the scanned copy (optional).</li>
+      <li>Red means expired, yellow means it expires within 30 days.</li>
+      <li class="admin-only">You get reminders 30, 14, 7, 3 and 1 days before, and every Monday after it expires.</li>
+      <li class="emp-only">Employees can view and download them; only the administrator can change them.</li>
+    </ul>` },
+  { id: "employees", for: "admin", ic: "users", title: "Approve or remove an employee", go: "employees", body: `
+    <ol class="steps">
+      <li>The employee opens the portal link and signs in with Google.</li>
+      <li>You get an alert. Open More → <b>Employees</b> and press <b>Approve</b> (or <b>Deny</b>).</li>
+      <li>When someone leaves, press <b>Disable</b>. Their files stay. <b>Make admin</b> gives a trusted person the same access as you.</li>
+    </ol>` },
+  { id: "phone", for: "all", ic: "bell", title: "Phone app and notifications", go: "app", body: `
+    <ol class="steps">
+      <li><b>iPhone:</b> open the portal in <b>Safari</b> → Share → <b>Add to Home Screen</b>. Open it from the new IMES icon.</li>
+      <li><b>Android:</b> open it in <b>Chrome</b> → ⋮ menu → <b>Install app</b>.</li>
+      <li>Inside the app, tap the bell or phone icon at the top → <b>Turn on notifications</b> → Allow.</li>
+    </ol>
+    <p class="tip">Updates install themselves. Just close and reopen the app.</p>` },
+  { id: "backup", for: "admin", ic: "download", title: "Back up everything (weekly)", go: "backup", body: `
+    <ol class="steps">
+      <li>Open More → <b>Download a backup</b> (or press <b>Back up</b> on the storage card).</li>
+      <li>Press <b>Download</b>. You get one zip with every file, sorted by month and folder, plus the logbook, directory and permits as spreadsheets.</li>
+      <li>Save it to Google Drive or a USB stick.</li>
+    </ol>
+    <p class="tip">The free plan has 1 GB of space and keeps no backups of its own, so do this once a week.</p>` },
+  { id: "faq", for: "all", ic: "info", title: "Common questions", go: null, body: `
+    <dl class="faq">
+      <dt>Can I upload the same file twice by mistake and lose the old one?</dt><dd>No. Nothing is ever overwritten. Use <b>New version</b> to replace a file properly.</dd>
+      <dt>Which files can I upload?</dt><dd>Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT and pictures (PNG, JPG), up to 50 MB each.</dd>
+      <dt>Who can see my files?</dt><dd>You and the administrators. Other employees can't.</dd>
+      <dt>Do I need to fill in every box?</dt><dd>No. Only boxes without <span class="opt">(optional)</span> are needed.</dd>
+      <dt>The page looks old after an update.</dt><dd>Close the app or tab and open it again.</dd>
+    </dl>` },
+];
+
+function renderGuidePanel(body) {
+  const role = state.view === "admin" ? "admin" : "employee";
+  const items = GUIDE.filter((g) => g.for === "all" || g.for === role);
+  const goLabel = { files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
+  body.innerHTML = `<div class="stack guide ${role}">
+    <section class="card guide-hero">
+      <div class="card-body">
+        <h2>${icon("info")} How to use the portal</h2>
+        <p class="muted">Short, step-by-step help${role === "admin" ? " for administrators" : ""}. Tap a topic to open it.</p>
+        <input class="input search" id="guide-q" placeholder="Search, e.g. bid, version, backup" autocomplete="off">
+      </div>
+    </section>
+    <section class="card guide-list" id="guide-list">
+      ${items.map((g, i) => `<details class="guide-item" data-guide="${g.id}" ${i === 0 ? "open" : ""}>
+        <summary>${icon(g.ic)}<span>${esc(g.title)}</span>${icon("chevron")}</summary>
+        <div class="guide-body">${g.body}${g.go ? `<button class="btn sm" data-guide-go="${g.go}">${esc(goLabel[g.go])} →</button>` : ""}</div>
+      </details>`).join("")}
+      <p class="muted small guide-none" hidden>Nothing matches. Try another word.</p>
+    </section>
+  </div>`;
+  const q = $("#guide-q", body);
+  q.addEventListener("input", () => {
+    const t = q.value.trim().toLowerCase();
+    let shown = 0;
+    body.querySelectorAll(".guide-item").forEach((d) => {
+      const hit = !t || d.textContent.toLowerCase().includes(t);
+      d.hidden = !hit; if (hit) shown++;
+      if (t) d.open = hit;
+    });
+    $(".guide-none", body).hidden = shown > 0;
+  });
+  body.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-guide-go]");
+    if (!b) return;
+    const go = b.dataset.guideGo;
+    if (go === "app") return openAppDialog();
+    if (go === "backup") return downloadBackup();
+    if (state.view === "admin") { state.tab = go === "files" ? "mine" : go; renderAdminTab(); }
+    else { state.empTab = go; renderEmployeeTab(); }
+    window.scrollTo(0, 0);
+  });
 }
 
 // ---------------------------------------------------------------------

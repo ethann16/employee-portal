@@ -504,3 +504,37 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14
 .imp-paste textarea { width: 100%; margin-top: 8px; }
 #imp-drop .spinner { margin: 0 auto 10px; }
 @media (max-width: 720px) { .imp-map { grid-template-columns: 1fr 1fr; } }
+
+/* Guide */
+.guide-hero h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 18px; }
+.guide-hero h2 svg.i { color: var(--brand); }
+.guide-hero .input { width: 100%; margin-top: 12px; }
+.guide-list { padding: 4px 0; }
+.guide-item { border-bottom: 1px solid var(--border); }
+.guide-item:last-of-type { border-bottom: none; }
+.guide-item summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; font-weight: 600; font-size: 15px; }
+.guide-item summary::-webkit-details-marker { display: none; }
+.guide-item summary > span { flex: 1; min-width: 0; }
+.guide-item summary > svg.i:first-child { color: var(--brand); flex: none; width: 20px; height: 20px; }
+.guide-item summary > svg.i:last-child { color: var(--faint, #94a3b8); transition: transform .15s; flex: none; }
+.guide-item[open] summary > svg.i:last-child { transform: rotate(180deg); }
+.guide-item summary:hover { background: var(--brand-soft); }
+.guide-body { padding: 0 18px 16px 50px; line-height: 1.6; font-size: 14.5px; }
+.guide-body ol.steps, .guide-body ul.plain { margin: 0 0 10px; padding-left: 20px; }
+.guide-body ol.steps li, .guide-body ul.plain li { margin: 6px 0; }
+.guide-body ul.icons { list-style: none; padding-left: 0; }
+.guide-body ul.icons svg.i { width: 16px; height: 16px; vertical-align: -3px; color: var(--brand); }
+.guide-body p { margin: 0 0 10px; }
+.guide-body .tip { background: var(--brand-soft); border-radius: 10px; padding: 10px 12px; }
+.guide-body .tip svg.i { width: 14px; height: 14px; vertical-align: -2px; }
+.guide-body .badge { margin-right: 6px; }
+.guide-body .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.guide-body .btn { margin-top: 4px; }
+.guide .faq dt { font-weight: 600; margin-top: 10px; }
+.guide .faq dd { margin: 2px 0 0; }
+.guide-none { padding: 14px 18px; }
+.guide.employee .admin-only, .guide.admin .emp-only { display: none; }
+@media (max-width: 720px) {
+  .guide-item summary { padding: 14px; }
+  .guide-body { padding: 0 14px 14px; }
+}
