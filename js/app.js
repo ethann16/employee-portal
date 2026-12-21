@@ -932,7 +932,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
     const v = d.latest;
     return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""}">
       ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>` : ""}
-      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
+      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title renamable" data-rename-doc="${d.id}" title="${esc(d.title)} (double-click to rename)">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
       ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
       ${showCategory ? `<td>${catChip(d.category)}${d.subfolder ? `<div class="small muted sub-path">› ${esc(subLabel(d.subfolder))}</div>` : ""}</td>` : ""}
       <td><span class="vtag">v${d.latest_version}</span></td>
@@ -1014,6 +1014,37 @@ async function onDocAction(e) {
   }
   return true;
 }
+
+// Double-click a file's name to rename it right there. Enter saves, Esc cancels.
+document.addEventListener("dblclick", (e) => {
+  const el = e.target.closest("[data-rename-doc]");
+  if (!el || el.querySelector("input")) return;
+  const doc = state.docs.find((d) => d.id === el.dataset.renameDoc);
+  if (!doc) return;
+  getSelection()?.removeAllRanges();
+  const old = doc.title;
+  el.classList.add("editing");
+  el.innerHTML = `<input class="input rename-inline" maxlength="200" aria-label="New name">`;
+  const inp = el.querySelector("input");
+  inp.value = old;
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    const title = inp.value.replace(/\s+/g, " ").trim().slice(0, 200);
+    el.classList.remove("editing");
+    if (!save || !title || title === old) { el.textContent = old; return; }
+    el.textContent = title;
+    const { error } = await sb.from("documents").update({ title }).eq("id", doc.id);
+    if (error) { el.textContent = old; return toast(error.message, "error"); }
+    doc.title = title;
+    toast("Renamed", "success");
+    await loadData(); refreshView();
+  };
+  inp.addEventListener("keydown", (k) => { if (k.key === "Enter") { k.preventDefault(); finish(true); } else if (k.key === "Escape") finish(false); });
+  inp.addEventListener("blur", () => finish(true));
+  inp.addEventListener("click", (k) => k.stopPropagation());
+});
 
 // Rename a file's display name (the original file name is kept in the history).
 function openRenameDialog(doc) {
@@ -1711,7 +1742,7 @@ function updateHome() {
   $("#home-recent").innerHTML = recent.length
     ? `<div class="recent">${recent.map((d) => `<div class="recent-row">
         ${fileIcon(d.latest.file_ext)}
-        <div class="recent-main"><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(fmtDate(d.latest.uploaded_at))}${Date.now() - new Date(d.latest.uploaded_at) < 7 * 86400e3 ? ` (${esc(relTime(d.latest.uploaded_at))})` : ""}</div></div>
+        <div class="recent-main"><div class="title renamable" data-rename-doc="${d.id}" title="${esc(d.title)} (double-click to rename)">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(fmtDate(d.latest.uploaded_at))}${Date.now() - new Date(d.latest.uploaded_at) < 7 * 86400e3 ? ` (${esc(relTime(d.latest.uploaded_at))})` : ""}</div></div>
         ${badge(d.status, STATUSES[d.status])}
         <div class="recent-act"><button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview">${icon("eye")}</button><button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download">${icon("download")}</button></div>
       </div>`).join("")}</div>`
@@ -2717,7 +2748,7 @@ const GUIDE = [
       <li>In <b>My files</b>, find the file in <b>My submissions</b>.</li>
       <li>Press <b>New version</b> next to it and choose the corrected file.</li>
       <li>It becomes v2, v3 and so on. The older versions stay in <b>Version history</b> (the clock icon).</li>
-      <li><b>Name too long or wrong?</b> Press the pencil icon next to the file to rename it. <b>Tidy name</b> turns underscores into spaces for you.</li>
+      <li><b>Name too long or wrong?</b> Double-click the name, type the new one and press Enter (or press the pencil icon). <b>Tidy name</b> turns underscores into spaces for you.</li>
     </ol>` },
   { id: "status", for: "employee", ic: "check", title: "What the file statuses mean", go: "files", body: `
     <ul class="plain">

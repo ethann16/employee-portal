@@ -763,3 +763,7 @@ select.status-pill option { color: #1a2330; background: #fff; font-weight: 500; 
 .sb-tip b { display: block; font-weight: 650; white-space: nowrap; }
 .sb-tip span { display: block; color: #b9c3d6; font-size: 12px; margin-top: 2px; }
 .sb-tip::before { content: ""; position: absolute; left: -5px; top: 50%; width: 8px; height: 8px; background: #0f1a35; border-left: 1px solid rgba(255,255,255,.12); border-bottom: 1px solid rgba(255,255,255,.12); transform: translateY(-50%) rotate(45deg); }
+/* Double-click a file name to rename it */
+.title.renamable { cursor: text; }
+.title.editing { display: block !important; -webkit-line-clamp: unset; overflow: visible; }
+.rename-inline { height: 32px; padding: 4px 8px; font-weight: 600; font-size: 14px; width: 100%; min-width: 220px; }
