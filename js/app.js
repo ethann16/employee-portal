@@ -1191,6 +1191,12 @@ function renderMonthsPanel(body) {
   body.innerHTML = `<section class="card" id="months-card"><div class="card-head" id="m-head"></div><div id="m-body"></div></section>`;
   const card = $("#months-card");
   card.addEventListener("click", async (e) => {
+    const x = e.target.closest("[data-ms-csv],[data-ys-csv],[data-ms-print]");
+    if (x) {
+      if (x.dataset.msCsv) return exportMonthSummary(x.dataset.msCsv);
+      if (x.dataset.ysCsv) return exportYearSummary(x.dataset.ysCsv);
+      return printMonthSummary();
+    }
     const t = e.target.closest("[data-year-step],[data-month],[data-cat],[data-crumb],[data-goto-logbook],[data-m-export]");
     if (t) {
       const nav = state.monthNav;
@@ -1211,6 +1217,92 @@ function renderMonthsPanel(body) {
   });
   card.addEventListener("change", onStatusChange);
   updateMonths();
+}
+
+
+function printMonthSummary() {
+  const sec = document.querySelector(".month-summary");
+  if (!sec) return;
+  const w = window.open("", "_blank");
+  if (!w) return toast("Allow pop-ups to print.", "error");
+  const css = [...document.styleSheets].map((ss) => { try { return [...ss.cssRules].map((r) => r.cssText).join("\n"); } catch { return ""; } }).join("\n");
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(COMPANY_NAME)} month-end summary</title><style>${css} body{background:#fff;padding:24px} .ms-head .btn{display:none}</style></head><body><h2>${esc(COMPANY_NAME)}</h2>${sec.outerHTML}</body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+}
+
+// ---------- Month-end money summary (from the logbook) ----------
+// Sales = money collected (Collection entries). Billed = Invoice entries.
+// Expenses = Procurement + Expense entries. Cancelled and Lost entries don't count.
+function monthMoney(key) {
+  const rows = state.logbook.filter((e) => monthKeyOf(e.period_month) === key && !["Cancelled", "Lost"].includes(e.status));
+  const sum = (list, f = "amount") => list.reduce((t, e) => t + (+e[f] || 0), 0);
+  const sales = rows.filter((e) => e.entry_type === "Collection");
+  const billed = rows.filter((e) => e.entry_type === "Invoice");
+  const exp = rows.filter((e) => PAYABLE_TYPES.includes(e.entry_type));
+  const by = (list, nameOf) => {
+    const m = new Map();
+    for (const e of list) { const n = (nameOf(e) || "").trim() || "(no name)"; m.set(n, (m.get(n) || 0) + (+e.amount || 0)); }
+    return [...m].sort((a, b) => b[1] - a[1]);
+  };
+  return {
+    rows, sales: sum(sales), salesN: sales.length, billed: sum(billed), billedN: billed.length,
+    expenses: sum(exp), procurement: sum(exp.filter((e) => e.entry_type === "Procurement")), other: sum(exp.filter((e) => e.entry_type === "Expense")), expN: exp.length,
+    withheld: sum(rows, "amount_withheld"),
+    net: sum(sales) - sum(exp),
+    byCustomer: by(sales, (e) => e.agency || e.school), bySupplier: by(exp, (e) => e.supplier || e.description),
+  };
+}
+
+function monthSummaryHtml(key) {
+  const mm = monthMoney(key);
+  const list = (pairs, empty) => pairs.length ? `<ol class="ms-list">${pairs.slice(0, 5).map(([n, v]) => `<li><span>${esc(n)}</span><b>${money(v)}</b></li>`).join("")}${pairs.length > 5 ? `<li class="faint"><span>+ ${pairs.length - 5} more</span><b>${money(pairs.slice(5).reduce((t, x) => t + x[1], 0))}</b></li>` : ""}</ol>` : `<p class="small faint">${empty}</p>`;
+  return `<section class="month-summary">
+    <div class="ms-head"><h3>${icon("csv")} Month-end summary · ${esc(monthLabel(key))}</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-ms-csv="${key}">${icon("download")} Excel</button><button class="btn sm" data-ms-print>${icon("external")} Print</button></div></div>
+    <div class="ms-cards">
+      <div class="ms-card sales"><div class="label">Sales (collected)</div><div class="value">${money(mm.sales)}</div><div class="sub">${mm.salesN} collection${mm.salesN === 1 ? "" : "s"}${mm.withheld ? ` · ${money(mm.withheld)} tax withheld` : ""}</div></div>
+      <div class="ms-card exp"><div class="label">Expenses</div><div class="value">${money(mm.expenses)}</div><div class="sub">Procurements ${money(mm.procurement)} · Other ${money(mm.other)}</div></div>
+      <div class="ms-card net ${mm.net < 0 ? "neg" : ""}"><div class="label">${mm.net < 0 ? "Net loss" : "Net income"}</div><div class="value">${money(mm.net)}</div><div class="sub">Sales minus expenses</div></div>
+      <div class="ms-card"><div class="label">Billed (invoices)</div><div class="value">${money(mm.billed)}</div><div class="sub">${mm.billedN} invoice${mm.billedN === 1 ? "" : "s"} dated this month</div></div>
+    </div>
+    <div class="ms-split">
+      <div><div class="section-mini">Top customers</div>${list(mm.byCustomer, "No collections recorded this month.")}</div>
+      <div><div class="section-mini">Top expenses</div>${list(mm.bySupplier, "No procurements or expenses recorded this month.")}</div>
+    </div>
+    <p class="small faint ms-note">Built from the logbook: sales are <b>Collection</b> entries, expenses are <b>Procurement</b> and <b>Expense</b> entries, by entry date. Cancelled and lost entries are left out. To add a cost like rent or fuel, add an Expense entry.</p>
+  </section>`;
+}
+
+function yearSummaryHtml(year) {
+  const keys = MONTH_NAMES.map((_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
+  const ms = keys.map(monthMoney);
+  if (!ms.some((m) => m.rows.length)) return "";
+  const tot = (f) => ms.reduce((t, m) => t + m[f], 0);
+  return `<section class="month-summary year">
+    <div class="ms-head"><h3>${icon("csv")} Sales and expenses · ${year}</h3><button class="btn sm" data-ys-csv="${year}">${icon("download")} Excel</button></div>
+    <div class="table-wrap"><table class="data ys"><thead><tr><th>Month</th><th class="num">Sales</th><th class="num">Expenses</th><th class="num">Net</th><th class="num">Billed</th><th class="num">Tax withheld</th></tr></thead><tbody>
+      ${ms.map((m, i) => m.rows.length ? `<tr data-month="${i + 1}" class="clickable"><td>${MONTH_NAMES[i]}</td><td class="num">${money(m.sales)}</td><td class="num">${money(m.expenses)}</td><td class="num ${m.net < 0 ? "danger-text" : ""}">${money(m.net)}</td><td class="num">${money(m.billed)}</td><td class="num">${money(m.withheld)}</td></tr>` : "").join("")}
+      <tr class="total"><td><b>Total</b></td><td class="num"><b>${money(tot("sales"))}</b></td><td class="num"><b>${money(tot("expenses"))}</b></td><td class="num ${tot("net") < 0 ? "danger-text" : ""}"><b>${money(tot("net"))}</b></td><td class="num"><b>${money(tot("billed"))}</b></td><td class="num"><b>${money(tot("withheld"))}</b></td></tr>
+    </tbody></table></div></section>`;
+}
+
+function exportMonthSummary(key) {
+  const mm = monthMoney(key);
+  const rows = [
+    ["Summary", "Sales (collected)", mm.sales], ["Summary", "Expenses - procurements", mm.procurement], ["Summary", "Expenses - other", mm.other],
+    ["Summary", "Expenses - total", mm.expenses], ["Summary", mm.net < 0 ? "Net loss" : "Net income", mm.net], ["Summary", "Billed (invoices)", mm.billed], ["Summary", "Tax withheld by buyers", mm.withheld],
+    ...mm.byCustomer.map(([n, v]) => ["Sales by customer", n, v]), ...mm.bySupplier.map(([n, v]) => ["Expenses by supplier", n, v]),
+    ...mm.rows.filter((e) => ["Collection", "Invoice", ...PAYABLE_TYPES].includes(e.entry_type)).sort((a, b) => (a.entry_date || "").localeCompare(b.entry_date || ""))
+      .map((e) => [`Entry ${e.entry_date}`, `${e.entry_type}: ${[e.agency || e.school || e.supplier, e.reference_no, e.description].filter(Boolean).join(" · ")}`, e.amount]),
+  ];
+  downloadCsv(["Section", "Item", `Amount (${CURRENCY})`], rows, `month-end-${key}`);
+}
+
+function exportYearSummary(year) {
+  const rows = MONTH_NAMES.map((name, i) => { const m = monthMoney(`${year}-${String(i + 1).padStart(2, "0")}`); return [name, m.sales, m.expenses, m.net, m.billed, m.withheld]; });
+  const t = (c) => rows.reduce((s, r) => s + r[c], 0);
+  rows.push(["Total", t(1), t(2), t(3), t(4), t(5)]);
+  downloadCsv(["Month", "Sales (collected)", "Expenses", "Net", "Billed (invoices)", "Tax withheld"], rows, `sales-expenses-${year}`);
 }
 
 function monthRows() {
@@ -1242,12 +1334,14 @@ function updateMonths() {
       const lb = state.logbook.filter((e) => monthKeyOf(e.period_month) === k).length;
       const cats = allCategories().map((c) => [c, md.filter((d) => d.category === c).length]).filter(([, n]) => n);
       const people = new Set(md.map((d) => d.owner_id)).size;
+      const mny = state.view === "admin" && lb ? monthMoney(k) : null;
       return `<button class="month-card ${k === nowKey ? "now" : ""} ${md.length || lb ? "" : "empty-month"}" data-month="${i + 1}">
         <div class="month-name">${name}</div>
         <div class="month-count"><b>${md.length}</b> file${md.length === 1 ? "" : "s"}${people && state.view === "admin" ? ` · ${people} ${people === 1 ? "person" : "people"}` : ""}${lb ? ` · ${lb} logbook` : ""}</div>
+        ${mny && (mny.sales || mny.expenses) ? `<div class="month-money"><span class="up">Sales ${money(mny.sales)}</span><span class="down">Exp. ${money(mny.expenses)}</span></div>` : ""}
         <div class="month-cats">${cats.slice(0, 4).map(([c, n]) => `<span class="cat-chip cat-${allCategories().indexOf(c) % 12}">${esc(c)} ${n}</span>`).join("")}${cats.length > 4 ? `<span class="small faint">+${cats.length - 4}</span>` : ""}</div>
       </button>`;
-    }).join("")}</div>`;
+    }).join("")}</div>${state.view === "admin" ? yearSummaryHtml(nav.year) : ""}`;
     return;
   }
 
@@ -1266,6 +1360,7 @@ function updateMonths() {
         <div class="cat-icon">${icon("book")}</div>
         <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}${lb.filter(isReceivable).length ? ` · ${lb.filter(isReceivable).length} unpaid` : ""}</div></div>
       </button></div>
+      ${state.view === "admin" ? monthSummaryHtml(key) : ""}
       <div class="section-label">All files in ${MONTH_NAMES[nav.month - 1]} ${nav.year}</div>
       <div class="table-wrap" id="m-table"></div>`;
   } else {
@@ -2006,6 +2101,7 @@ const GUIDE = [
       <li><b>Paid part of it?</b> Edit the entry and type the amount in <b>Amount paid so far</b>.</li>
       <li><b>Tax withheld:</b> government buyers usually withhold tax. Type it in <b>Tax withheld by buyer</b> so the balance is right. The total shows on the Collected card for your BIR 2307.</li>
       <li><b>Export</b> saves the list you're looking at as a spreadsheet.</li>
+      <li><b>Month-end sales and expenses:</b> open <b>Months</b> and tap a month. The summary shows sales collected, expenses, net income and top customers and suppliers. <b>Excel</b> downloads it; the year view has a 12-month table.</li>
     </ul>` },
   { id: "directory", for: "all", ic: "contacts", title: "Save agencies, schools and suppliers", go: "directory", body: `
     <p>The <b>Directory</b><span class="admin-only"> (in More on phones)</span> is your phone book. Add an agency, school, supplier or customer once, with its city, contact person and number. After that it fills itself in when you type the name in the logbook.</p>` },
