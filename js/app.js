@@ -1010,7 +1010,7 @@ function bindFolderDrag(grid, ctx) {
       saveFolderOrder(ctx, [...grid.querySelectorAll(SEL)].map((x) => x.querySelector(".cat-name").textContent));
       const sel = document.querySelector("[data-fold-sort]");
       if (sel) sel.value = "custom";
-      toast("Folder order saved.");
+
     },
   });
 }
@@ -2022,7 +2022,7 @@ function renderMonthsPanel(body) {
         if (state.prefs.folderOrder) delete state.prefs.folderOrder[state.arrange];
         savePrefs();
         toast("Folders are back in their usual order.");
-      } else { state.arrange = null; toast("Folder order saved."); }
+      } else { state.arrange = null; }
       return updateMonths();
     }
     const fBtn = e.target.closest("[data-new-folder],[data-rename-folder],[data-del-folder]");
