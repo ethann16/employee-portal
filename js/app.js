@@ -884,53 +884,111 @@ function arrangeCardHtml(it, extraClass) {
     <div class="fold-move"><button class="icon-btn" data-move="-1" title="Move earlier" aria-label="Move ${esc(it.name)} earlier">${icon("left")}</button><button class="icon-btn" data-move="1" title="Move later" aria-label="Move ${esc(it.name)} later">${icon("right")}</button></div>
   </div>`;
 }
-// Direct drag on the normal folder grid: hold the left mouse button on a
-// folder and move it. A plain click still opens the folder. (On phones a
-// finger swipe scrolls the page, so phones use Arrange instead.)
-function bindFolderDrag(grid, ctx) {
-  if (!grid || grid.dataset.dragBound) return;
-  grid.dataset.dragBound = "1";
-  const SEL = ".cat-card[data-cat], .cat-card[data-sub]";
-  let d = null, suppress = false;
+// Physical drag: the folder lifts off the page (a floating copy follows the
+// pointer), a soft gap marks where it will land,
+// and the other folders glide out of the way. Letting go drops it into the gap.
+function physicalDrag(grid, { selector, start, onDrop }) {
+  let d = null, suppress = false, raf = 0;
+  const animating = new WeakSet();
+  const items = () => [...grid.querySelectorAll(selector)].filter((x) => x.parentNode === grid);
+
+  // FLIP: remember where everyone was, move the gap, then slide everyone from old to new spot.
+  const moveGap = (target, after) => {
+    const sibs = items().filter((x) => x !== d.card);
+    const before = new Map(sibs.map((x) => [x, x.getBoundingClientRect()]));
+    if (after) target.after(d.card); else target.before(d.card);
+    for (const x of sibs) {
+      const o = before.get(x), n = x.getBoundingClientRect();
+      const dx = o.left - n.left, dy = o.top - n.top;
+      if (!dx && !dy) continue;
+      animating.add(x);
+      x.style.transition = "none";
+      x.style.transform = `translate(${dx}px, ${dy}px)`;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        x.style.transition = "transform 220ms cubic-bezier(.2,.8,.2,1)";
+        x.style.transform = "";
+        setTimeout(() => { animating.delete(x); x.style.transition = ""; }, 240);
+      }));
+    }
+    d.moved = true;
+  };
+
+  const lift = (e) => {
+    const r = d.card.getBoundingClientRect();
+    d.dx = e.clientX - r.left; d.dy = e.clientY - r.top;
+    const ghost = d.card.cloneNode(true);
+    ghost.classList.add("drag-ghost");
+    ghost.removeAttribute("data-cat"); ghost.removeAttribute("data-sub"); ghost.removeAttribute("data-fold");
+    Object.assign(ghost.style, { width: `${r.width}px`, height: `${r.height}px`, left: "0px", top: "0px", transform: `translate(${r.left}px, ${r.top}px)` });
+    document.body.appendChild(ghost);
+    requestAnimationFrame(() => ghost.classList.add("lifted"));
+    d.ghost = ghost; d.tilt = 0; d.px = e.clientX;
+    d.card.classList.add("drag-gap");
+    grid.classList.add("drag-live");
+    document.body.classList.add("dragging-folder");
+    getSelection()?.removeAllRanges();
+  };
+
+  const follow = () => {
+    raf = 0;
+    if (!d?.ghost) return;
+    d.ghost.style.transform = `translate(${d.x - d.dx}px, ${d.y - d.dy}px) scale(1.02)`;
+  };
+
+  const findTarget = () => {
+    const el = document.elementFromPoint(d.x, d.y)?.closest(selector);
+    if (!el || el === d.card || el.parentNode !== grid || animating.has(el)) return;
+    const kids = items();
+    const after = kids.indexOf(d.card) < kids.indexOf(el);
+    moveGap(el, after);
+  };
+
   grid.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "touch" || e.button !== 0) return;
-    const card = e.target.closest(SEL);
-    if (!card || card.parentNode !== grid) return;
-    d = { card, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, moved: false };
+    const card = e.target.closest(selector);
+    if (!card || card.parentNode !== grid || !start(e, card)) return;
+    d = { card, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, moved: false, immediate: card.matches("[data-fold]") };
+    if (d.immediate) { e.preventDefault(); try { card.setPointerCapture(e.pointerId); } catch {} }
   });
   grid.addEventListener("pointermove", (e) => {
     if (!d) return;
+    d.x = e.clientX; d.y = e.clientY;
     if (!d.active) {
-      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      if (Math.hypot(d.x - d.sx, d.y - d.sy) < (d.immediate ? 3 : 6)) return;
       d.active = true;
       try { d.card.setPointerCapture(d.id); } catch {}
-      d.card.classList.add("dragging");
-      grid.classList.add("drag-live");
-      getSelection()?.removeAllRanges();
+      lift({ clientX: d.sx, clientY: d.sy });
     }
     e.preventDefault();
-    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(SEL);
-    if (over && over !== d.card && over.parentNode === grid) {
-      const kids = [...grid.children];
-      if (kids.indexOf(d.card) < kids.indexOf(over)) over.after(d.card); else over.before(d.card);
-      d.moved = true;
-    }
+    if (!raf) raf = requestAnimationFrame(follow);
+    findTarget();
+    if (!d.scroll) d.scroll = setInterval(() => {
+      if (!d) return;
+      if (d.y < 80) scrollBy(0, -14); else if (d.y > innerHeight - 100) scrollBy(0, 14); else return;
+      findTarget();
+    }, 30);
   });
   const end = () => {
     if (!d) return;
-    if (d.active) {
-      d.card.classList.remove("dragging");
+    const cur = d; d = null;
+    clearInterval(cur.scroll);
+    if (!cur.active) return;
+    suppress = true; setTimeout(() => { suppress = false; }, 300);
+    // Settle: the floating copy glides into the gap, then the real folder reappears.
+    const r = cur.card.getBoundingClientRect();
+    const g = cur.ghost;
+    g.classList.remove("lifted"); g.classList.add("dropping");
+    g.style.transform = `translate(${r.left}px, ${r.top}px) scale(1)`;
+    const finish = () => {
+      g.remove();
+      cur.card.classList.remove("drag-gap");
+      cur.card.classList.add("just-dropped");
+      setTimeout(() => cur.card.classList.remove("just-dropped"), 400);
       grid.classList.remove("drag-live");
-      suppress = true; // the click that follows a drag must not open the folder
-      setTimeout(() => { suppress = false; }, 300);
-      if (d.moved) {
-        saveFolderOrder(ctx, [...grid.querySelectorAll(SEL)].map((x) => x.querySelector(".cat-name").textContent));
-        const sel = document.querySelector("[data-fold-sort]");
-        if (sel) sel.value = "custom";
-        toast("Folder order saved.");
-      }
-    }
-    d = null;
+      document.body.classList.remove("dragging-folder");
+      if (cur.moved) onDrop();
+    };
+    g.addEventListener("transitionend", finish, { once: true });
+    setTimeout(() => { if (g.isConnected) finish(); }, 320);
   };
   grid.addEventListener("pointerup", end);
   grid.addEventListener("pointercancel", end);
@@ -938,53 +996,51 @@ function bindFolderDrag(grid, ctx) {
   grid.addEventListener("dragstart", (e) => e.preventDefault());
 }
 
-// Drag to reorder with mouse, finger or pen (pointer events work on phones too).
+// Direct drag on the normal folder grid: hold the left mouse button on a
+// folder and move it. A plain click still opens the folder. (On phones a
+// finger swipe scrolls the page, so phones use Arrange instead.)
+function bindFolderDrag(grid, ctx) {
+  if (!grid || grid.dataset.dragBound) return;
+  grid.dataset.dragBound = "1";
+  const SEL = ".cat-card[data-cat], .cat-card[data-sub]";
+  physicalDrag(grid, {
+    selector: SEL,
+    start: (e) => e.pointerType !== "touch" && e.button === 0,
+    onDrop: () => {
+      saveFolderOrder(ctx, [...grid.querySelectorAll(SEL)].map((x) => x.querySelector(".cat-name").textContent));
+      const sel = document.querySelector("[data-fold-sort]");
+      if (sel) sel.value = "custom";
+      toast("Folder order saved.");
+    },
+  });
+}
+
+// Arrange mode: drag with mouse, finger or pen, or use the arrows.
 function bindArrange(grid, ctx) {
   if (!grid || grid.dataset.bound) return;
   grid.dataset.bound = "1";
   const save = () => saveFolderOrder(ctx, [...grid.querySelectorAll("[data-fold]")].map((x) => x.dataset.fold));
-  let drag = null, scrollTimer = null;
   grid.addEventListener("click", (e) => {
     const b = e.target.closest("[data-move]");
     if (!b) return;
     const card = b.closest("[data-fold]");
+    const sibs = [...grid.children];
+    const before = new Map(sibs.map((x) => [x, x.getBoundingClientRect()]));
     if (+b.dataset.move < 0 && card.previousElementSibling) card.previousElementSibling.before(card);
     else if (+b.dataset.move > 0 && card.nextElementSibling) card.nextElementSibling.after(card);
+    for (const x of sibs) {   // slide instead of jump
+      const o = before.get(x), n = x.getBoundingClientRect();
+      if (o.left === n.left && o.top === n.top) continue;
+      x.animate([{ transform: `translate(${o.left - n.left}px, ${o.top - n.top}px)` }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }
     save();
     b.focus();
   });
-  grid.addEventListener("pointerdown", (e) => {
-    const card = e.target.closest("[data-fold]");
-    if (!card || e.target.closest("button") || (e.pointerType === "mouse" && e.button !== 0)) return;
-    e.preventDefault();
-    drag = { card, moved: false, y: e.clientY };
-    card.setPointerCapture(e.pointerId);
-    card.classList.add("dragging");
+  physicalDrag(grid, {
+    selector: "[data-fold]",
+    start: (e) => !e.target.closest("button") && !(e.pointerType === "mouse" && e.button !== 0),
+    onDrop: save,
   });
-  grid.addEventListener("pointermove", (e) => {
-    if (!drag) return;
-    drag.y = e.clientY;
-    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-fold]");
-    if (over && over !== drag.card && over.parentNode === grid) {
-      const kids = [...grid.children];
-      if (kids.indexOf(drag.card) < kids.indexOf(over)) over.after(drag.card); else over.before(drag.card);
-      drag.moved = true;
-    }
-    // Scroll the page when dragging near the top or bottom edge.
-    if (!scrollTimer) scrollTimer = setInterval(() => {
-      if (!drag) return;
-      if (drag.y < 70) scrollBy(0, -12); else if (drag.y > innerHeight - 90) scrollBy(0, 12);
-    }, 30);
-  });
-  const end = () => {
-    clearInterval(scrollTimer); scrollTimer = null;
-    if (!drag) return;
-    drag.card.classList.remove("dragging");
-    if (drag.moved) save();
-    drag = null;
-  };
-  grid.addEventListener("pointerup", end);
-  grid.addEventListener("pointercancel", end);
 }
 const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 
@@ -2596,7 +2652,7 @@ function updateLogbook() {
   const overdue = recv.filter(isOverdue).length;
   const period = state.lbFilters.month ? monthLabel(state.lbFilters.month) : "All months";
   $("#lb-stats").innerHTML = `
-    <div class="card stat"><div class="label">Collected · ${esc(period)}</div><div class="value">${money(collected)}</div><div class="sub">${of(["Collection"]).length} collections${(() => { const w = total(periodRows, "amount_withheld"); return w ? ` · ${money(w)} tax withheld (BIR 2307)` : ""; })()}</div></div>
+    <div class="card stat"><div class="label">Collected · ${esc(period)}</div><div class="value">${money(collected)}</div><div class="sub">${of(["Collection"]).length} collection${of(["Collection"]).length === 1 ? "" : "s"}${(() => { const w = total(periodRows, "amount_withheld"); return w ? ` · ${money(w)} tax withheld (BIR 2307)` : ""; })()}</div></div>
     <div class="card stat"><div class="label">Procurements + expenses · ${esc(period)}</div><div class="value">${money(spent)}</div><div class="sub">Net ${money(collected - spent)}</div></div>
     <div class="card stat"><div class="label">Unpaid by customers</div><div class="value">${money(total(recv.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${recv.length} open${overdue ? ` · <span class="danger-text">${overdue} overdue</span>` : ""}</div></div>
     <div class="card stat"><div class="label">Owed to suppliers</div><div class="value">${money(total(pay.map((e) => ({ amount: balanceOf(e) }))))}</div><div class="sub">${pay.length} unpaid bill${pay.length === 1 ? "" : "s"}</div></div>
