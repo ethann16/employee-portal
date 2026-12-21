@@ -1416,6 +1416,7 @@ const SECTIONS = {
   directory: { icon: "contacts", label: "Directory", short: "Directory", title: "Directory", desc: "Agencies, schools, suppliers and customers with their contact details." },
   permits: { icon: "shield", label: "Permits & certificates", short: "Permits", title: "Permits & certificates", desc: "Eligibility documents and when they expire." },
   employees: { icon: "users", label: "Employees & logins", short: "Employees", title: "Employees & logins", desc: "Create logins, reset passwords and choose who has access." },
+  activity: { icon: "history", label: "Activity history", short: "Activity", title: "Activity history", desc: "Who did what and when: uploads, renames, logbook changes, sign-ins and more." },
   trash: { icon: "trash", label: "Trash", short: "Trash", title: "Trash", desc: "Deleted files. Restore them, or delete them forever." },
   guide: { icon: "help", label: "Guide", short: "Guide", title: "Guide", desc: "Step-by-step help for every part of the portal." },
 };
@@ -1517,7 +1518,7 @@ function renderAdmin() {
   const want = new URLSearchParams(location.search).get("tab");
   if (want) {
     if (want === "receivables" || want === "bids") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: want === "bids" ? "bids" : "receivable" }); state.tab = "logbook"; }
-    else if (["home", "months", "all", "mine", "logbook", "directory", "permits", "employees", "trash", "guide"].includes(want)) state.tab = want;
+    else if (["home", "months", "all", "mine", "logbook", "directory", "permits", "employees", "activity", "trash", "guide"].includes(want)) state.tab = want;
     history.replaceState(null, "", location.pathname);
   }
   appEl.innerHTML = shellHtml("tabs", "tab-body");
@@ -1549,6 +1550,7 @@ function updateAdmin() {
   else if (state.tab === "permits") updatePermits();
   else if (state.tab === "mine") updateEmployeeFiles();
   else if (state.tab === "employees") renderEmployeesPanel();
+  else if (state.tab === "activity") loadActivity();
   else if (state.tab === "trash") renderTrashPanel();
 }
 
@@ -1575,7 +1577,7 @@ function renderTabs() {
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
   const t = state.tab;
-  const secondaryActive = ["directory", "permits", "employees", "trash", "guide"].includes(t);
+  const secondaryActive = ["directory", "permits", "employees", "activity", "trash", "guide"].includes(t);
   const alerts = pending + permitAlerts();
   $("#tabs").innerHTML = navItem("home", t === "home")
     + navGroup("Files")
@@ -1584,7 +1586,7 @@ function renderTabs() {
     + navItem("logbook", t === "logbook", state.logbook.length)
     + navItem("directory", t === "directory", state.contacts.length, false, "secondary") + navItem("permits", t === "permits", permitAlerts() || null, permitAlerts() > 0, "secondary")
     + navGroup("Administration")
-    + navItem("employees", t === "employees", pending || null, pending > 0, "secondary") + navItem("trash", t === "trash", trash || null, false, "secondary")
+    + navItem("employees", t === "employees", pending || null, pending > 0, "secondary") + navItem("activity", t === "activity", null, false, "secondary") + navItem("trash", t === "trash", trash || null, false, "secondary")
     + navGroup("Help")
     + navItem("guide", t === "guide", null, false, "secondary")
     + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${alerts ? `<span class="count alert">${alerts}</span>` : ""}</button>`;
@@ -1601,6 +1603,7 @@ function openMoreSheet() {
       ${item("directory", `${state.contacts.length} agencies, schools and suppliers`)}
       ${item("permits", permitAlerts() ? `${permitAlerts()} expired or expiring within 30 days` : `${state.permits.length} tracked`)}
       ${admin ? item("employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people · create logins here`) : ""}
+      ${admin ? item("activity", "Who did what and when") : ""}
       ${admin ? item("trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`) : ""}
       ${item("guide", "How to use the portal, step by step")}
       ${admin ? `<button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>` : ""}
@@ -1666,10 +1669,93 @@ function renderAdminTab() {
     $("#emp-table").addEventListener("click", onEmployeeAction);
     $("#emp-create").addEventListener("click", () => openLoginForm());
     renderEmployeesPanel();
+  } else if (state.tab === "activity") {
+    renderActivityPanel(body);
   } else {
     body.innerHTML = `<section class="card"><div class="card-head"><h2>Trash</h2><span class="small muted">Deleted documents stay here (with all versions) until you restore them or delete them forever.</span></div><div class="table-wrap" id="trash-table"></div></section>`;
     $("#trash-table").addEventListener("click", onTrashAction);
     renderTrashPanel();
+  }
+}
+
+// ---------- Activity history (admin only, SQL 012) ----------
+const ACT_AREAS = { files: "Files", logbook: "Agency logbook", people: "People & logins", folders: "Folders", directory: "Directory", permits: "Permits", "sign-in": "Sign-ins" };
+const ACT_TONE = { files: "b-submitted", logbook: "b-approved", people: "b-reviewed", folders: "b-reviewed", directory: "b-reviewed", permits: "b-needs_changes", "sign-in": "" };
+if (!state.actFilters) state.actFilters = { q: "", who: "", area: "", from: "", to: "" };
+
+function renderActivityPanel(body) {
+  const f = state.actFilters;
+  body.innerHTML = `<section class="card">
+    <div class="filters">
+      <label class="field grow">Search<input class="input search" id="act-q" placeholder="File name, entry, person…" value="${esc(f.q)}"></label>
+      <label class="field">Who<select class="select" id="act-who"></select></label>
+      <label class="field">What<select class="select" id="act-area"><option value="">Everything</option>${Object.entries(ACT_AREAS).map(([k, v]) => `<option value="${k}" ${f.area === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field">From<input type="date" class="input" id="act-from" value="${esc(f.from)}"></label>
+      <label class="field">to<input type="date" class="input" id="act-to" value="${esc(f.to)}"></label>
+      <div style="display:flex;gap:8px">
+        <button class="btn" id="act-clear">Clear</button>
+        <button class="btn" id="act-xlsx">${icon("download")} Download Excel</button>
+      </div>
+    </div>
+    <div class="table-wrap" id="act-table"><div class="empty">Loading…</div></div>
+    <div class="preview-note" id="act-foot" style="border-top:1px solid var(--border);border-bottom:none"></div>
+  </section>`;
+  const bind = (id, key, ev) => $(id).addEventListener(ev, (e) => { f[key] = e.target.value; updateActivity(); });
+  bind("#act-q", "q", "input"); bind("#act-who", "who", "change"); bind("#act-area", "area", "change"); bind("#act-from", "from", "change"); bind("#act-to", "to", "change");
+  $("#act-clear").addEventListener("click", () => { state.actFilters = { q: "", who: "", area: "", from: "", to: "" }; renderActivityPanel(body); });
+  $("#act-xlsx").addEventListener("click", downloadActivityXlsx);
+  loadActivity();
+}
+
+async function loadActivity() {
+  const { data, error } = await sb.from("activity_log").select("*").order("at", { ascending: false }).limit(5000);
+  if (error) { const w = $("#act-table"); if (w) w.innerHTML = `<div class="empty">Could not load the history: ${esc(error.message)}</div>`; return; }
+  state.activity = data || [];
+  updateActivity();
+}
+
+function filteredActivity() {
+  const f = state.actFilters, q = f.q.trim().toLowerCase();
+  return (state.activity || []).filter((a) => (!f.who || a.actor_name === f.who) && (!f.area || a.area === f.area)
+    && (!f.from || localDay(a.at) >= f.from) && (!f.to || localDay(a.at) <= f.to)
+    && (!q || [a.actor_name, a.action, a.summary, a.details].some((s) => (s || "").toLowerCase().includes(q))));
+}
+
+function updateActivity() {
+  const wrap = $("#act-table");
+  if (!wrap || !state.activity) return;
+  const who = $("#act-who");
+  if (who) {
+    const names = [...new Set(state.activity.map((a) => a.actor_name).filter(Boolean))].sort();
+    who.innerHTML = `<option value="">Everyone</option>${names.map((n) => `<option ${n === state.actFilters.who ? "selected" : ""}>${esc(n)}</option>`).join("")}`;
+  }
+  const rows = filteredActivity();
+  const shown = rows.slice(0, 500);
+  wrap.innerHTML = rows.length ? `<table class="data activity"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Item</th><th>Details</th></tr></thead><tbody>
+    ${shown.map((a) => `<tr>
+      <td class="nowrap" data-label="When">${esc(fmtDay(localDay(a.at)))}<div class="small faint">${esc(new Date(a.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</div></td>
+      <td data-label="Who">${esc(a.actor_name || "System")}</td>
+      <td data-label="What"><span class="badge ${ACT_TONE[a.area] || ""}">${esc(a.action)}</span><div class="small faint">${esc(ACT_AREAS[a.area] || a.area)}</div></td>
+      <td data-label="Item" class="act-item">${esc(a.summary)}</td>
+      <td data-label="Details" class="small muted act-item">${esc(a.details)}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="empty">${icon("history")}<div>Nothing matches these filters.</div></div>`;
+  $("#act-foot").textContent = rows.length > shown.length ? `Showing the newest 500 of ${rows.length}. Narrow the dates or download Excel for all of them.` : `${rows.length} action${rows.length === 1 ? "" : "s"}. History is kept for 2 years.`;
+}
+
+async function downloadActivityXlsx() {
+  const rows = filteredActivity().map((a) => [localDay(a.at), new Date(a.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }), a.actor_name, ACT_AREAS[a.area] || a.area, a.action, a.summary, a.details]);
+  const header = ["Date", "Time", "Who", "Area", "What", "Item", "Details"];
+  try {
+    const XLSX = await import(SHEETJS_URL);
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+    ws["!cols"] = [{ wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 16 }, { wch: 22 }, { wch: 50 }, { wch: 50 }];
+    ws["!autofilter"] = { ref: ws["!ref"] };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Activity");
+    XLSX.writeFile(wb, `activity-history-${localDay(new Date().toISOString())}.xlsx`);
+  } catch (err) {
+    console.warn("Excel download failed, using CSV:", err);
+    downloadCsv(header, rows, "activity-history");
   }
 }
 
@@ -3026,6 +3112,9 @@ const GUIDE = [
     <p class="admin-only">Administrators get an alert saying <b>who</b> did <b>what</b>: each upload or new version (with the file name, folder and month), renamed files, new logbook entries (an import counts as one alert) and status changes such as Awarded or Paid. You never get alerts for your own actions. Untick the ones you don't want in <b>Phone app and alerts</b>, and choose what each employee gets in <b>Employees &amp; logins</b> → <b>Alerts</b>.</p>
     <p class="emp-only">Tick the alerts you want in <b>Get the app</b>. Your administrator can also choose them for you.</p>
     <p class="tip">Updates install themselves. Just close and reopen the app.</p>` },
+  { id: "activity", for: "admin", ic: "history", title: "See who did what (Activity history)", go: "activity", body: `
+    <p>Open <b>Activity history</b> (under Administration; on a phone, under More). It lists every upload, new version, rename, file moved to Trash or restored, logbook entry added, edited or deleted, status change, new login, access change and sign-in, newest first.</p>
+    <p>Filter by <b>Who</b>, <b>What</b> and dates, or search. <b>Download Excel</b> saves the list you're looking at. Only administrators can see it, and nobody can edit it.</p>` },
   { id: "backup", for: "admin", ic: "download", title: "Back up everything (weekly)", go: "backup", body: `
     <ol class="steps">
       <li>Press <b>Download a backup</b> at the bottom of the left menu (on a phone: More) (or press <b>Back up</b> on the storage card).</li>
@@ -3044,7 +3133,7 @@ const GUIDE = [
     </dl>` },
 ];
 
-const GUIDE_GO_LABEL = { files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
+const GUIDE_GO_LABEL = { activity: "Open Activity history", files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
 
 // Guide topics this login may see (admin-only and logbook topics are hidden from others).
 function visibleGuide() {
@@ -3137,6 +3226,7 @@ const BOT_KEYS = {
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
   phone: "phone app install notification alert iphone android mobile", backup: "backup save download everything zip",
+  activity: "history log activity who did what audit track changes sign in login deleted edited",
 };
 
 // Answers that the Guide doesn't cover, for this login.
