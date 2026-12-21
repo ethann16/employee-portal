@@ -1326,9 +1326,9 @@ function shellHtml(navId, bodyId) {
       <div class="sb-brand"><div class="brand-logo"><img src="icons/icon-192.png" alt=""></div><span class="sb-name">${esc(COMPANY_NAME)}</span></div>
       <nav class="tabs" id="${navId}"></nav>
       <div class="sb-foot">
-        ${state.view === "admin" ? `<button class="sb-item" id="sb-backup" title="Download a backup of every file and list">${icon("download")}<span class="sb-label">Download a backup</span></button>` : ""}
-        <button class="sb-item" id="sb-app" title="Install the phone app and turn on alerts">${icon("bell")}<span class="sb-label">Phone app and alerts</span></button>
-        <button class="sb-item" id="sb-collapse" title="Collapse or expand the menu">${icon("sidebar")}<span class="sb-label">Collapse menu</span></button>
+        ${state.view === "admin" ? `<button class="sb-item" id="sb-backup" data-tip-sub="Every file and list, in one zip">${icon("download")}<span class="sb-label">Download a backup</span></button>` : ""}
+        <button class="sb-item" id="sb-app" data-tip-sub="Install the app and turn on notifications">${icon("bell")}<span class="sb-label">Phone app and alerts</span></button>
+        <button class="sb-item" id="sb-collapse" data-tip="Expand menu" data-tip-sub="Show the names next to the icons">${icon("sidebar")}<span class="sb-label">Collapse menu</span></button>
       </div>
     </aside>
     <div class="main-col">
@@ -1342,7 +1342,34 @@ function shellHtml(navId, bodyId) {
   </div>`;
 }
 
+// Hover labels for the collapsed (icons only) sidebar. A floating label is
+// used because the sidebar itself clips anything that sticks out of it.
+function bindSidebarTips() {
+  const side = $(".sidebar");
+  if (!side) return;
+  let tip = $("#sb-tip");
+  if (!tip) { tip = document.createElement("div"); tip.id = "sb-tip"; tip.className = "sb-tip"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip); }
+  const show = (el) => {
+    if (!$("#shell")?.classList.contains("collapsed") || innerWidth <= 720) return;
+    const label = el.dataset.tip || el.querySelector(".sb-label, .tab-label")?.textContent;
+    if (!label) return;
+    tip.innerHTML = `<b>${esc(label)}</b>${el.dataset.tipSub ? `<span>${esc(el.dataset.tipSub)}</span>` : ""}`;
+    const r = el.getBoundingClientRect();
+    tip.style.top = `${r.top + r.height / 2}px`;
+    tip.style.left = `${r.right + 10}px`;
+    tip.classList.add("show");
+  };
+  const hide = () => tip.classList.remove("show");
+  side.addEventListener("mouseover", (e) => { const el = e.target.closest(".tab, .sb-item"); if (el) show(el); else hide(); });
+  side.addEventListener("mouseleave", hide);
+  side.addEventListener("focusin", (e) => { const el = e.target.closest(".tab, .sb-item"); if (el) show(el); });
+  side.addEventListener("focusout", hide);
+  side.addEventListener("click", hide);
+  side.addEventListener("scroll", hide);
+}
+
 function bindShell() {
+  bindSidebarTips();
   $("#sb-app").addEventListener("click", () => openAppDialog());
   $("#sb-backup")?.addEventListener("click", () => downloadBackup());
   $("#sb-collapse").addEventListener("click", () => {
@@ -1355,7 +1382,7 @@ function bindShell() {
 // One navigation button. Groups get a small heading on the sidebar.
 function navItem(key, active, count = null, alert = false, extra = "") {
   const sec = SECTIONS[key];
-  return `<button class="tab ${extra} ${active ? "active" : ""}" data-tab="${key}" title="${esc(sec.label)}: ${esc(sec.desc)}" ${active ? 'aria-current="page"' : ""}>${icon(sec.icon)}<span class="tab-label" data-short="${sec.short}">${sec.label}</span>${count == null ? "" : `<span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
+  return `<button class="tab ${extra} ${active ? "active" : ""}" data-tab="${key}" data-tip="${esc(sec.label)}" data-tip-sub="${esc(sec.desc)}" aria-label="${esc(sec.label)}" ${active ? 'aria-current="page"' : ""}>${icon(sec.icon)}<span class="tab-label" data-short="${sec.short}">${sec.label}</span>${count == null ? "" : `<span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
 }
 const navGroup = (label) => `<div class="nav-group">${label}</div>`;
 
