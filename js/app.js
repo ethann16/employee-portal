@@ -836,7 +836,7 @@ function renderEmployee() {
 
 function renderEmployeeTabs() {
   const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span>${n == null ? "" : ` <span class="count">${n}</span>`}</button>`;
-  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length) + tab("guide", "help", "Guide", "Guide", null);
+  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("months", "calendar", "Months", "Months", null) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length) + tab("guide", "help", "Guide", "Guide", null);
 }
 
 function renderEmployeeTab() {
@@ -846,6 +846,7 @@ function renderEmployeeTab() {
   if (state.empTab === "directory") return renderDirectoryPanel(body);
   if (state.empTab === "permits") return renderPermitsPanel(body);
   if (state.empTab === "guide") return renderGuidePanel(body);
+  if (state.empTab === "months") return renderMonthsPanel(body);
   renderMyFilesPanel(body);
 }
 
@@ -886,7 +887,7 @@ function renderMyFilesPanel(body) {
 function updateEmployee() {
   if (!$("#emp-tabs")) return;
   renderEmployeeTabs();
-  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else if (state.empTab !== "guide") updateEmployeeFiles();
+  if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else if (state.empTab === "months") updateMonths(); else if (state.empTab !== "guide") updateEmployeeFiles();
 }
 
 function addToQueue(files, targetDocId = "") {
@@ -1198,7 +1199,11 @@ function renderMonthsPanel(body) {
       else if (t.dataset.cat !== undefined) nav.category = t.dataset.cat;
       else if (t.dataset.crumb === "year") { nav.month = null; nav.category = null; }
       else if (t.dataset.crumb === "month") nav.category = null;
-      else if (t.dataset.gotoLogbook) { Object.assign(state.lbFilters, { month: t.dataset.gotoLogbook, view: "" }); state.tab = "logbook"; return renderAdminTab(); }
+      else if (t.dataset.gotoLogbook) {
+        Object.assign(state.lbFilters, { month: t.dataset.gotoLogbook, view: "" });
+        if (state.view === "admin") { state.tab = "logbook"; return renderAdminTab(); }
+        state.empTab = "logbook"; return renderEmployeeTab();
+      }
       else if (t.dataset.mExport !== undefined) return exportDocsCsv(monthRows(), "month-files");
       return updateMonths();
     }
@@ -1239,7 +1244,7 @@ function updateMonths() {
       const people = new Set(md.map((d) => d.owner_id)).size;
       return `<button class="month-card ${k === nowKey ? "now" : ""} ${md.length || lb ? "" : "empty-month"}" data-month="${i + 1}">
         <div class="month-name">${name}</div>
-        <div class="month-count"><b>${md.length}</b> file${md.length === 1 ? "" : "s"}${people ? ` · ${people} ${people === 1 ? "person" : "people"}` : ""}${lb ? ` · ${lb} logbook` : ""}</div>
+        <div class="month-count"><b>${md.length}</b> file${md.length === 1 ? "" : "s"}${people && state.view === "admin" ? ` · ${people} ${people === 1 ? "person" : "people"}` : ""}${lb ? ` · ${lb} logbook` : ""}</div>
         <div class="month-cats">${cats.slice(0, 4).map(([c, n]) => `<span class="cat-chip cat-${allCategories().indexOf(c) % 12}">${esc(c)} ${n}</span>`).join("")}${cats.length > 4 ? `<span class="small faint">+${cats.length - 4}</span>` : ""}</div>
       </button>`;
     }).join("")}</div>`;
@@ -1271,7 +1276,7 @@ function updateMonths() {
   if (!rows.length) {
     wrap.innerHTML = `<div class="empty">${icon("folder")}<div>No files ${nav.category != null ? `in ${esc(nav.category)} ` : ""}for ${MONTH_NAMES[nav.month - 1]} ${nav.year} yet.</div></div>`;
   } else {
-    wrap.innerHTML = docTableHtml(rows, { showMonth: false, showCategory: nav.category == null });
+    wrap.innerHTML = docTableHtml(rows, { admin: state.view === "admin", showMonth: false, showCategory: nav.category == null });
     bindSortHeaders(wrap, updateMonths);
   }
   setTimeout(() => state.flash.clear(), 3000);
