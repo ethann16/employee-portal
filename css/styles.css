@@ -591,3 +591,10 @@ table.ys tr.total td { border-top: 2px solid var(--border); }
   .ms-card .value { font-size: 17px; }
   .ms-split { grid-template-columns: 1fr; gap: 10px; }
 }
+
+/* Subfolders */
+.sub-bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 18px 0; }
+.sub-grid { border-bottom: none; }
+.sub-card .cat-icon { background: var(--brand-soft); color: var(--brand); }
+.sub-path { margin-top: 3px; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .sub-bar { padding: 12px 12px 0; } .sub-bar .btn { flex: 1 1 auto; justify-content: center; } }

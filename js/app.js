@@ -58,7 +58,8 @@ const state = {
   tab: "months",
   empTab: "files",
   myMonth: "",
-  monthNav: { year: new Date().getFullYear(), month: null, category: null },
+  monthNav: { year: new Date().getFullYear(), month: null, category: null, sub: "" },
+  subfolders: [],
   lbFilters: { month: "", type: "", status: "", person: "", q: "", view: "" },
   ctFilters: { kind: "", q: "" },
   lastMonth: "",
@@ -281,14 +282,16 @@ async function loadData() {
     .select("*, owner:profiles!documents_owner_id_fkey(id, full_name, email, avatar_url), versions:document_versions!document_versions_document_id_fkey(*)")
     .order("updated_at", { ascending: false });
   const isAdmin = state.profile?.role === "admin";
-  const [docsRes, profRes, lbRes, ctRes, pmRes] = await Promise.all([
+  const [docsRes, profRes, lbRes, ctRes, pmRes, sfRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
     sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000),
     sb.from("contacts").select("*").order("name").limit(5000),
     sb.from("permits").select("*").order("expires_on", { nullsFirst: false }).limit(1000),
+    sb.from("subfolders").select("*").order("path").limit(5000),
   ]);
   if (pmRes.error) console.error(pmRes.error); else state.permits = pmRes.data || [];
+  if (sfRes.error) console.error(sfRes.error); else state.subfolders = sfRes.data || [];
   if (ctRes.error) console.error(ctRes.error); else state.contacts = ctRes.data || [];
   if (lbRes.error) console.error(lbRes.error); else state.logbook = lbRes.data || [];
   if (docsRes.error) { console.error(docsRes.error); toast(`Could not load files: ${docsRes.error.message}`, "error"); return; }
@@ -316,6 +319,7 @@ function subscribeLive() {
     .on("postgres_changes", { event: "*", schema: "public", table: "logbook_entries" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "permits" }, () => scheduleRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "subfolders" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "document_versions" }, (p) => {
       const v = p.new;
       if (p.eventType === "INSERT" && v && v.owner_id !== state.profile?.id && state.profile?.role === "admin") {
@@ -689,6 +693,19 @@ const myDocs = () => state.docs.filter((d) => d.owner_id === state.profile?.id &
 const allCategories = () => [...new Set([...CATEGORIES, ...state.docs.map((d) => d.category).filter(Boolean)])];
 const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 12}">${esc(c || "Other")}</span>`;
 const categoryOptions = (selected) => allCategories().map((c) => `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
+// Subfolders: paths inside a folder, levels separated by "/".
+const cleanPath = (p) => String(p || "").split("/").map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean).join("/").slice(0, 300);
+function subPaths(category) {
+  const set = new Set();
+  const add = (p) => { const parts = cleanPath(p).split("/").filter(Boolean); for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join("/")); };
+  state.subfolders.filter((f) => f.category === category).forEach((f) => add(f.path));
+  state.docs.filter((d) => d.category === category && d.subfolder).forEach((d) => add(d.subfolder));
+  return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+const subChildren = (category, parent) => subPaths(category).filter((p) => parent ? p.startsWith(parent + "/") && !p.slice(parent.length + 1).includes("/") : !p.includes("/"));
+const inSub = (d, sub) => !sub || d.subfolder === sub || (d.subfolder || "").startsWith(sub + "/");
+const subLabel = (p) => p.split("/").join(" › ");
+const subOptions = (category, selected = "") => `<option value="">(no subfolder)</option>${subPaths(category).map((p) => `<option value="${esc(p)}" ${p === selected ? "selected" : ""}>${esc(subLabel(p))}</option>`).join("")}`;
 const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 
 // Shared document table (used by the Months view, All files and the employee page).
@@ -707,7 +724,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
       ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>` : ""}
       <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
       ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
-      ${showCategory ? `<td>${catChip(d.category)}</td>` : ""}
+      ${showCategory ? `<td>${catChip(d.category)}${d.subfolder ? `<div class="small muted sub-path">› ${esc(subLabel(d.subfolder))}</div>` : ""}</td>` : ""}
       <td><span class="vtag">v${d.latest_version}</span></td>
       <td class="nowrap">${v ? `${fmtDate(v.uploaded_at)}<div class="small faint">${relTime(v.uploaded_at)}</div>` : ""}</td>
       <td>${admin
@@ -718,7 +735,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
         ${admin ? `<button class="icon-btn" data-act="open" data-doc="${d.id}" title="Open in new tab" ${v ? "" : "disabled"}>${icon("external")}</button>` : ""}
         <button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download" ${v ? "" : "disabled"}>${icon("download")}</button>
         <button class="icon-btn" data-act="history" data-doc="${d.id}" title="Version history (${d.versions.length})">${icon("history")}</button>
-        <button class="icon-btn" data-act="move" data-doc="${d.id}" title="Change month or folder">${icon("folder")}</button>
+        <button class="icon-btn" data-act="move" data-doc="${d.id}" title="Change month, folder or subfolder">${icon("folder")}</button>
         ${admin ? `<button class="icon-btn danger" data-act="trash" data-doc="${d.id}" title="Move to trash">${icon("trash")}</button>` : `<button class="btn sm" data-act="new-version" data-doc="${d.id}">${icon("upload")} New version</button>`}
       </td></tr>`;
   }).join("");
@@ -793,12 +810,14 @@ function openMoveDialog(doc) {
       <div class="form-grid">
         <label class="field">Month<input type="month" class="input" id="mv-month" value="${esc(monthKeyOf(doc.period_month))}" required></label>
         <label class="field">Folder<select class="select" id="mv-cat">${categoryOptions(doc.category)}</select></label>
+        <label class="field">Subfolder<select class="select" id="mv-sub">${subOptions(doc.category, doc.subfolder || "")}</select></label>
       </div></div>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mv-ok">Save</button></div>`);
+  $("#mv-cat", m.el).addEventListener("change", (e) => { $("#mv-sub", m.el).innerHTML = subOptions(e.target.value, ""); });
   $("#mv-ok", m.el).addEventListener("click", async () => {
     const month = $("#mv-month", m.el).value;
     if (!month) return toast("Pick a month", "error");
-    const { error } = await sb.from("documents").update({ period_month: `${month}-01`, category: $("#mv-cat", m.el).value }).eq("id", doc.id);
+    const { error } = await sb.from("documents").update({ period_month: `${month}-01`, category: $("#mv-cat", m.el).value, subfolder: $("#mv-sub", m.el).value }).eq("id", doc.id);
     if (error) return toast(error.message, "error");
     m.close();
     toast("Moved", "success");
@@ -904,7 +923,7 @@ function addToQueue(files, targetDocId = "") {
       const match = myDocs().find((d) => d.title.toLowerCase() === baseName(f.name).toLowerCase() && monthKeyOf(d.period_month) === month);
       if (match) target = match.id;
     }
-    state.queue.push({ id: uuid(), file: f, ext, target: target || "new", title: baseName(f.name).slice(0, 200), month, category: state.lastCategory || CATEGORIES[0], note: "", status: error ? "error" : "ready", error });
+    state.queue.push({ id: uuid(), file: f, ext, target: target || "new", title: baseName(f.name).slice(0, 200), month, category: state.lastCategory || CATEGORIES[0], subfolder: state.lastSub || "", note: "", status: error ? "error" : "ready", error });
   }
   renderQueue();
 }
@@ -934,6 +953,7 @@ function renderQueue() {
           <input class="input" data-q-field="title" placeholder="Document name" value="${esc(it.title)}" maxlength="200" style="flex:2 1 220px">
           <label class="inline-field">Month <input type="month" class="input" data-q-field="month" value="${esc(it.month)}" required></label>
           <label class="inline-field">Folder <select class="select" data-q-field="category">${categoryOptions(it.category)}</select></label>
+          ${subPaths(it.category).length ? `<label class="inline-field">Subfolder <select class="select" data-q-field="subfolder">${subOptions(it.category, it.subfolder)}</select></label>` : ""}
         </div>
         <div class="q-row"><input class="input" data-q-field="note" placeholder="Optional note for the administrator" value="${esc(it.note)}" maxlength="500"></div>` : ""}
       </div>
@@ -950,6 +970,7 @@ function renderQueue() {
       const handler = () => {
         it[inp.dataset.qField] = inp.value;
         if (inp.dataset.qField === "target") row.querySelector("[data-new-only]").hidden = inp.value !== "new";
+        if (inp.dataset.qField === "category" && inp.type !== "text") { it.subfolder = ""; renderQueue(); }
       };
       inp.addEventListener("input", handler);
       inp.addEventListener("change", handler);
@@ -973,11 +994,12 @@ async function uploadQueue() {
       let docId = it.target;
       if (docId === "new" || !myDocs().some((d) => d.id === docId)) {
         const title = (it.title || baseName(it.file.name)).trim().slice(0, 200) || it.file.name;
-        const { data, error } = await sb.from("documents").insert({ owner_id: uid, title, period_month: `${it.month}-01`, category: it.category || "Other" }).select().single();
+        const { data, error } = await sb.from("documents").insert({ owner_id: uid, title, period_month: `${it.month}-01`, category: it.category || "Other", subfolder: cleanPath(it.subfolder) }).select().single();
         if (error) throw error;
         docId = data.id;
         state.lastMonth = it.month;
         state.lastCategory = it.category;
+        state.lastSub = it.subfolder || "";
       }
       const path = `${uid}/${docId}/${uuid()}.${it.ext}`;
       const { error: upErr } = await sb.storage.from(BUCKET).upload(path, it.file, {
@@ -1197,14 +1219,21 @@ function renderMonthsPanel(body) {
       if (x.dataset.ysCsv) return exportYearSummary(x.dataset.ysCsv);
       return printMonthSummary();
     }
-    const t = e.target.closest("[data-year-step],[data-month],[data-cat],[data-crumb],[data-goto-logbook],[data-m-export]");
+    const sfBtn = e.target.closest("[data-new-sub],[data-del-sub],[data-upload-here]");
+    if (sfBtn) {
+      if (sfBtn.dataset.newSub !== undefined) return newSubfolder();
+      if (sfBtn.dataset.delSub !== undefined) return deleteSubfolder(sfBtn.dataset.delSub);
+      return uploadHere();
+    }
+    const t = e.target.closest("[data-year-step],[data-month],[data-cat],[data-sub],[data-crumb],[data-goto-logbook],[data-m-export]");
     if (t) {
       const nav = state.monthNav;
-      if (t.dataset.yearStep) { nav.year += +t.dataset.yearStep; nav.month = null; nav.category = null; }
-      else if (t.dataset.month) { nav.month = +t.dataset.month; nav.category = null; }
-      else if (t.dataset.cat !== undefined) nav.category = t.dataset.cat;
-      else if (t.dataset.crumb === "year") { nav.month = null; nav.category = null; }
-      else if (t.dataset.crumb === "month") nav.category = null;
+      if (t.dataset.yearStep) { nav.year += +t.dataset.yearStep; nav.month = null; nav.category = null; nav.sub = ""; }
+      else if (t.dataset.month) { nav.month = +t.dataset.month; nav.category = null; nav.sub = ""; }
+      else if (t.dataset.cat !== undefined) { nav.category = t.dataset.cat; nav.sub = ""; }
+      else if (t.dataset.sub !== undefined) nav.sub = t.dataset.sub;
+      else if (t.dataset.crumb === "year") { nav.month = null; nav.category = null; nav.sub = ""; }
+      else if (t.dataset.crumb === "month") { nav.category = null; nav.sub = ""; }
       else if (t.dataset.gotoLogbook) {
         Object.assign(state.lbFilters, { month: t.dataset.gotoLogbook, view: "" });
         if (state.view === "admin") { state.tab = "logbook"; return renderAdminTab(); }
@@ -1305,10 +1334,63 @@ function exportYearSummary(year) {
   downloadCsv(["Month", "Sales (collected)", "Expenses", "Net", "Billed (invoices)", "Tax withheld"], rows, `sales-expenses-${year}`);
 }
 
+async function newSubfolder() {
+  const nav = state.monthNav;
+  const m = openModal(`
+    <div class="modal-head">${icon("folder")}<h2>New subfolder</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0">Inside <b>${esc([nav.category, ...(nav.sub ? nav.sub.split("/") : [])].join(" › "))}</b>. It appears in every month.</p>
+      <label class="field"><span>Name</span><input class="input" id="sf-name" maxlength="80" placeholder="e.g. South Cotabato, or Koronadal Central Elementary School"></label>
+      <p class="small faint">Tip: type several names separated by commas to make many at once.</p></div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="sf-ok">Create</button></div>`, "medium");
+  const inp = $("#sf-name", m.el); inp.focus();
+  const go = async () => {
+    const names = inp.value.split(",").map((x) => x.replace(/\//g, "-").trim().replace(/\s+/g, " ")).filter(Boolean);
+    if (!names.length) return;
+    const rows = names.map((n) => ({ category: nav.category, path: cleanPath(nav.sub ? `${nav.sub}/${n}` : n), created_by: state.profile.id }))
+      .filter((r) => !subPaths(nav.category).includes(r.path));
+    if (nav.sub && !state.subfolders.some((f) => f.category === nav.category && f.path === nav.sub)) rows.push({ category: nav.category, path: nav.sub, created_by: state.profile.id });
+    if (rows.length) {
+      const { error } = await sb.from("subfolders").insert(rows);
+      if (error && !/duplicate/i.test(error.message)) return toast(error.message, "error");
+    }
+    m.close();
+    toast(names.length === 1 ? `Created “${names[0]}”` : `Created ${names.length} subfolders`, "success");
+    await loadData(); refreshView();
+  };
+  $("#sf-ok", m.el).addEventListener("click", go);
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+}
+
+async function deleteSubfolder(path) {
+  const nav = state.monthNav;
+  if (!(await confirmDialog({ title: "Delete this subfolder?", body: `“<b>${esc(subLabel(path))}</b>” is empty in every month, so nothing else is deleted.`, confirmText: "Delete", danger: true }))) return;
+  const ids = state.subfolders.filter((f) => f.category === nav.category && (f.path === path || f.path.startsWith(path + "/"))).map((f) => f.id);
+  if (ids.length) {
+    const { error } = await sb.from("subfolders").delete().in("id", ids);
+    if (error) return toast(error.message, "error");
+  }
+  nav.sub = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  toast("Subfolder deleted", "success");
+  await loadData(); refreshView();
+}
+
+// Jump to the upload box with this month, folder and subfolder already chosen.
+function uploadHere() {
+  const nav = state.monthNav;
+  state.lastMonth = `${nav.year}-${String(nav.month).padStart(2, "0")}`;
+  state.lastCategory = nav.category;
+  state.lastSub = nav.sub || "";
+  if (state.view === "admin") { state.tab = "mine"; renderAdminTab(); } else { state.empTab = "files"; renderEmployeeTab(); }
+  $("#drop")?.scrollIntoView({ block: "start" });
+  toast(`Files will go to ${[nav.category, ...(nav.sub ? nav.sub.split("/") : [])].join(" › ")}, ${MONTH_NAMES[nav.month - 1]}`, "info");
+  $("#picker")?.click();   // straight away, so phones still count it as your tap
+}
+
 function monthRows() {
   const { year, month, category } = state.monthNav;
   const key = `${year}-${String(month).padStart(2, "0")}`;
-  return state.docs.filter((d) => !d.deleted_at && monthKeyOf(d.period_month) === key && (category == null || d.category === category));
+  const sub = state.monthNav.sub || "";
+  return state.docs.filter((d) => !d.deleted_at && monthKeyOf(d.period_month) === key && (category == null || (d.category === category && (d.subfolder || "") === sub)));
 }
 
 function updateMonths() {
@@ -1322,7 +1404,8 @@ function updateMonths() {
       <button class="crumb ${nav.month ? "" : "current"}" data-crumb="year">${nav.year}</button>
       <button class="icon-btn" data-year-step="1" title="Next year">›</button>
       ${nav.month ? `<span class="sep">/</span><button class="crumb ${nav.category == null ? "current" : ""}" data-crumb="month">${MONTH_NAMES[nav.month - 1]}</button>` : ""}
-      ${nav.category != null ? `<span class="sep">/</span><span class="crumb current">${esc(nav.category)}</span>` : ""}
+      ${nav.category != null ? `<span class="sep">/</span>${nav.sub ? `<button class="crumb" data-sub="">${esc(nav.category)}</button>` : `<span class="crumb current">${esc(nav.category)}</span>`}` : ""}
+      ${nav.category != null && nav.sub ? nav.sub.split("/").map((part, i, arr) => `<span class="sep">/</span>${i === arr.length - 1 ? `<span class="crumb current">${esc(part)}</span>` : `<button class="crumb" data-sub="${esc(arr.slice(0, i + 1).join("/"))}">${esc(part)}</button>`}`).join("") : ""}
     </div>
     ${nav.month ? `<div style="display:flex;gap:8px"><button class="btn sm" data-goto-logbook="${key}">${icon("book")} Logbook for ${MONTH_NAMES[nav.month - 1]}</button><button class="btn sm" data-m-export>${icon("csv")} Export list</button></div>` : `<span class="small muted">Click a month to open its folders</span>`}`;
 
@@ -1364,12 +1447,27 @@ function updateMonths() {
       <div class="section-label">All files in ${MONTH_NAMES[nav.month - 1]} ${nav.year}</div>
       <div class="table-wrap" id="m-table"></div>`;
   } else {
-    body.innerHTML = `<div class="table-wrap" id="m-table"></div>`;
+    const kids = subChildren(nav.category, nav.sub);
+    const monthDocs = md.filter((d) => d.category === nav.category);
+    const canDelete = (p) => state.view === "admin" && !state.docs.some((d) => d.category === nav.category && inSub(d, p)) && !subPaths(nav.category).some((x) => x.startsWith(p + "/"));
+    body.innerHTML = `<div class="sub-bar">
+        <button class="btn sm primary" data-upload-here>${icon("upload")} Upload here</button>
+        <button class="btn sm" data-new-sub>${icon("plus")} New subfolder</button>
+        ${nav.sub && canDelete(nav.sub) ? `<button class="btn sm ghost danger-text" data-del-sub="${esc(nav.sub)}">${icon("trash")} Delete this empty subfolder</button>` : ""}
+      </div>
+      ${kids.length ? `<div class="cat-grid sub-grid">${kids.map((p) => {
+        const n = monthDocs.filter((d) => inSub(d, p)).length;
+        const deeper = subChildren(nav.category, p).length;
+        return `<button class="cat-card sub-card" data-sub="${esc(p)}"><div class="cat-icon">${icon("folder")}</div>
+          <div><div class="cat-name">${esc(p.split("/").pop())}</div><div class="small muted">${n} file${n === 1 ? "" : "s"} this month${deeper ? ` · ${deeper} subfolder${deeper === 1 ? "" : "s"}` : ""}</div></div></button>`;
+      }).join("")}</div>` : ""}
+      <div class="section-label">${kids.length ? "Files here" : "Files"}</div>
+      <div class="table-wrap" id="m-table"></div>`;
   }
   const rows = sortDocs(monthRows());
   const wrap = $("#m-table");
   if (!rows.length) {
-    wrap.innerHTML = `<div class="empty">${icon("folder")}<div>No files ${nav.category != null ? `in ${esc(nav.category)} ` : ""}for ${MONTH_NAMES[nav.month - 1]} ${nav.year} yet.</div></div>`;
+    wrap.innerHTML = `<div class="empty">${icon("folder")}<div>No files ${nav.category != null ? `in ${esc(nav.sub ? subLabel(nav.sub) : nav.category)} ` : ""}for ${MONTH_NAMES[nav.month - 1]} ${nav.year} yet.</div></div>`;
   } else {
     wrap.innerHTML = docTableHtml(rows, { admin: state.view === "admin", showMonth: false, showCategory: nav.category == null });
     bindSortHeaders(wrap, updateMonths);
@@ -2036,7 +2134,7 @@ const GUIDE = [
     <ol class="steps">
       <li>Open <b>My files</b><span class="admin-only"> (called <b>Upload</b> on phones)</span>.</li>
       <li>Tap the big box (on a computer you can also drag files onto it). You can pick several files, or photos from your phone.</li>
-      <li>For each file, choose the <b>month</b> and the <b>folder</b> (Quotations, Purchase Orders, Deliveries…). The name is filled in for you; change it if you like.</li>
+      <li>For each file, choose the <b>month</b>, the <b>folder</b> (Quotations, Purchase Orders, Deliveries…) and, if you use them, the <b>subfolder</b>. The name is filled in for you; change it if you like.</li>
       <li>Add a short note if it helps (optional), then press <b>Upload</b>.</li>
     </ol>
     <p class="tip"><b>Good to know:</b> files are never overwritten. Every upload is kept as its own version.</p>` },
@@ -2053,6 +2151,14 @@ const GUIDE = [
       <li><span class="badge b-approved">Approved</span> All good, nothing to do.</li>
       <li><span class="badge b-needs_changes">Needs changes</span> Read the note under the file name, fix it, then send a <b>New version</b>.</li>
     </ul>` },
+  { id: "subfolders", for: "all", ic: "folder", title: "Make subfolders (provinces, schools…)", go: "months", body: `
+    <ol class="steps">
+      <li>Open <b>Months</b>, tap any month, then a folder (for example <b>Schools</b>).</li>
+      <li>Press <b>New subfolder</b> and type a name, like <i>South Cotabato</i>. Type several names with commas to make many at once.</li>
+      <li>Open that subfolder and press <b>New subfolder</b> again to go one level deeper (for example the school's name).</li>
+      <li>Press <b>Upload here</b> inside a subfolder to send files straight into it.</li>
+    </ol>
+    <p class="tip">Subfolders show up in every month. To move a file into one, use the folder button ${icon("folder")} on the file. Admins can delete a subfolder once it's empty.</p>` },
   { id: "find", for: "admin", ic: "calendar", title: "Find a file", go: "months", body: `
     <ol class="steps">
       <li><b>By month:</b> open <b>Months</b>, tap a month, then a folder. Use the arrows to change the year.</li>
@@ -2459,7 +2565,7 @@ async function downloadBackup() {
     for (const { d, v } of files) {
       const { data, error } = await sb.storage.from(BUCKET).download(v.storage_path);
       if (error || !data) failed++;
-      else zip.file(`files/${monthKeyOf(d.period_month)} ${MONTH_NAMES[+monthKeyOf(d.period_month).slice(5) - 1] || ""}/${safe(d.category)}/${safe(d.owner?.full_name)} - ${safe(d.title)} v${v.version}.${v.file_ext}`, data);
+      else zip.file(`files/${monthKeyOf(d.period_month)} ${MONTH_NAMES[+monthKeyOf(d.period_month).slice(5) - 1] || ""}/${safe(d.category)}/${d.subfolder ? d.subfolder.split("/").map(safe).join("/") + "/" : ""}${safe(d.owner?.full_name)} - ${safe(d.title)} v${v.version}.${v.file_ext}`, data);
       done++;
       msg.textContent = `Adding files… ${done} of ${files.length}`;
       bar.style.width = `${Math.max(2, (done / Math.max(1, files.length)) * 90)}%`;

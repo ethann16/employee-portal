@@ -218,6 +218,7 @@ supabase/002_months_and_logbook.sql  update for months, folders, the logbook and
 supabase/004_philgeps.sql          bid dates, withheld tax, permits and their reminders
 supabase/003_notifications.sql     phone notifications: subscriptions, outbox, triggers, daily reminder
 supabase/functions/send-notifications/index.ts   Edge Function that sends the notifications
+supabase/006_subfolders.sql        subfolders inside folders (provinces, schools, ...)
 supabase/005_usernames.sql         username logins (Bookkeeper, POs, ...)
 supabase/functions/manage-users/index.ts   Edge Function: admin creates logins and resets passwords
 manifest.webmanifest, sw.js, icons/   make the site installable as a phone app
