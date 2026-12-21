@@ -165,7 +165,10 @@ table.data tr.flash td { animation: flash 3s ease-out; }
 @keyframes flash { 0%, 30% { background: #e4f5ea; } 100% { background: transparent; } }
 td.actions { white-space: nowrap; text-align: right; }
 .doc-cell { display: flex; align-items: center; gap: 10px; min-width: 220px; }
-.doc-cell .title { font-weight: 600; }
+.doc-cell .title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.doc-cell > div { min-width: 0; }
+.doc-cell .file { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+table.data td:has(.doc-cell) { max-width: 420px; min-width: 260px; }
 .doc-cell .file { color: var(--muted); font-size: 12.5px; word-break: break-all; }
 .person { display: flex; align-items: center; gap: 9px; min-width: 160px; }
 .person .avatar { width: 28px; height: 28px; font-size: 12px; }
@@ -742,3 +745,4 @@ table.ys tr.total td { border-top: 2px solid var(--border); }
 .cat-grid > .cat-card.dragging { opacity: .8; outline: 2px solid currentColor; outline-offset: 2px; box-shadow: 0 10px 26px rgba(16,24,40,.18); transform: scale(1.03); cursor: grabbing; z-index: 2; position: relative; }
 .cat-grid.drag-live, .cat-grid.drag-live * { cursor: grabbing !important; }
 .cat-grid.drag-live > .cat-card:not(.dragging) { transition: transform .12s; }
+@media (max-width: 720px) { table.data td:has(.doc-cell) { max-width: none; } }

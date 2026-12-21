@@ -932,7 +932,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
     const v = d.latest;
     return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""}">
       ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>` : ""}
-      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
+      <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
       ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
       ${showCategory ? `<td>${catChip(d.category)}${d.subfolder ? `<div class="small muted sub-path">› ${esc(subLabel(d.subfolder))}</div>` : ""}</td>` : ""}
       <td><span class="vtag">v${d.latest_version}</span></td>
@@ -945,6 +945,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
         ${admin ? `<button class="icon-btn" data-act="open" data-doc="${d.id}" title="Open in new tab" ${v ? "" : "disabled"}>${icon("external")}</button>` : ""}
         <button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download" ${v ? "" : "disabled"}>${icon("download")}</button>
         <button class="icon-btn" data-act="history" data-doc="${d.id}" title="Version history (${d.versions.length})">${icon("history")}</button>
+        <button class="icon-btn" data-act="rename" data-doc="${d.id}" title="Rename">${icon("edit")}</button>
         <button class="icon-btn" data-act="move" data-doc="${d.id}" title="Change month, folder or subfolder">${icon("folder")}</button>
         ${admin ? `<button class="icon-btn danger" data-act="trash" data-doc="${d.id}" title="Move to trash">${icon("trash")}</button>` : `<button class="btn sm" data-act="new-version" data-doc="${d.id}">${icon("upload")} New version</button>`}
       </td></tr>`;
@@ -996,6 +997,7 @@ async function onDocAction(e) {
   else if (act === "download" && doc.latest) downloadVersion(doc.latest);
   else if (act === "history") showHistory(doc);
   else if (act === "move") openMoveDialog(doc);
+  else if (act === "rename") openRenameDialog(doc);
   else if (act === "new-version") { const p = $("#picker-version"); if (p) { p.dataset.doc = doc.id; p.click(); } }
   else if (act === "trash") {
     const ok = await confirmDialog({
@@ -1011,6 +1013,39 @@ async function onDocAction(e) {
     await loadData(); refreshView();
   }
   return true;
+}
+
+// Rename a file's display name (the original file name is kept in the history).
+function openRenameDialog(doc) {
+  const m = openModal(`
+    <div class="modal-head">${icon("edit")}<h2>Rename</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <form class="modal-body" id="rn-form">
+      <label class="field">Name<input class="input" id="rn-title" maxlength="200" required value="${esc(doc.title)}"></label>
+      ${doc.latest?.original_filename ? `<p class="small muted" style="margin:8px 0 0;overflow-wrap:anywhere">Uploaded file: ${esc(doc.latest.original_filename)}</p>` : ""}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <button type="button" class="btn sm ghost" data-rn="clean">${icon("refresh")} Tidy name</button>
+      </div>
+    </form>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="rn-ok">Save</button></div>`);
+  const inp = $("#rn-title", m.el);
+  setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  // "Tidy name": underscores to spaces, squeeze repeated spaces, drop a trailing file extension.
+  m.el.querySelector("[data-rn=clean]").addEventListener("click", () => {
+    inp.value = inp.value.replace(/\.(xlsx?|xlsm|csv|pdf|docx?|pptx?|jpe?g|png|zip)$/i, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+    inp.focus();
+  });
+  const save = async () => {
+    const title = inp.value.replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!title) return toast("Type a name", "error");
+    if (title === doc.title) return m.close();
+    const { error } = await sb.from("documents").update({ title }).eq("id", doc.id);
+    if (error) return toast(error.message, "error");
+    m.close();
+    toast("Renamed", "success");
+    await loadData(); refreshView();
+  };
+  $("#rn-ok", m.el).addEventListener("click", save);
+  $("#rn-form", m.el).addEventListener("submit", (e) => { e.preventDefault(); save(); });
 }
 
 function openMoveDialog(doc) {
@@ -1643,7 +1678,7 @@ function updateHome() {
   $("#home-recent").innerHTML = recent.length
     ? `<div class="recent">${recent.map((d) => `<div class="recent-row">
         ${fileIcon(d.latest.file_ext)}
-        <div class="recent-main"><div class="title">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(relTime(d.latest.uploaded_at))}</div></div>
+        <div class="recent-main"><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(relTime(d.latest.uploaded_at))}</div></div>
         ${badge(d.status, STATUSES[d.status])}
         <div class="recent-act"><button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview">${icon("eye")}</button><button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download">${icon("download")}</button></div>
       </div>`).join("")}</div>`
@@ -2559,6 +2594,7 @@ const GUIDE = [
       <li>In <b>My files</b>, find the file in <b>My submissions</b>.</li>
       <li>Press <b>New version</b> next to it and choose the corrected file.</li>
       <li>It becomes v2, v3 and so on. The older versions stay in <b>Version history</b> (the clock icon).</li>
+      <li><b>Name too long or wrong?</b> Press the pencil icon next to the file to rename it. <b>Tidy name</b> turns underscores into spaces for you.</li>
     </ol>` },
   { id: "status", for: "employee", ic: "check", title: "What the file statuses mean", go: "files", body: `
     <ul class="plain">
@@ -3179,7 +3215,7 @@ function renderTrashPanel() {
   wrap.innerHTML = `<table class="data"><thead><tr><th>Employee</th><th>Document</th><th>Versions</th><th>Deleted</th><th></th></tr></thead><tbody>
     ${rows.map((d) => `<tr>
       <td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>
-      <td><div class="doc-cell">${fileIcon(d.latest?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(d.latest?.original_filename || "")}</div></div></div></td>
+      <td><div class="doc-cell">${fileIcon(d.latest?.file_ext)}<div><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="file">${esc(d.latest?.original_filename || "")}</div></div></div></td>
       <td>${d.versions.length}</td>
       <td class="nowrap">${fmtDate(d.deleted_at)}</td>
       <td class="actions">
