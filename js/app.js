@@ -1105,7 +1105,7 @@ function bulkBarHtml(scope) {
     : scope === "lb"
     ? `<label class="bulk-status">${icon("check")}<select data-bulk-status="lb" aria-label="Change status of the selected entries"><option value="">Change status…</option>${LB_STATUSES.map((t) => `<option>${t}</option>`).join("")}</select></label>
        <button class="btn sm" data-bulk="lb-download">${icon("download")} Download Excel</button>
-       ${admin ? `<button class="btn sm danger" data-bulk="lb-delete">${icon("trash")} Delete</button>` : ""}`
+       ${hasLogbook() ? `<button class="btn sm danger" data-bulk="lb-delete">${icon("trash")} Delete</button>` : ""}`
     : `${admin ? `<label class="bulk-status">${icon("check")}<select data-bulk-status="docs" aria-label="Change status of the selected files"><option value="">Change status…</option>${Object.entries(STATUSES).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>` : ""}
        <button class="btn sm" data-bulk="docs-download">${icon("download")} Download</button>
        ${admin ? `<button class="btn sm danger" data-bulk="docs-trash">${icon("trash")} Move to trash</button>` : ""}`;
@@ -2680,7 +2680,7 @@ function updateLogbook() {
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
-        <button class="icon-btn" data-lb="more" data-id="${e.id}" title="More: download, duplicate${admin ? ", delete" : ""}" aria-haspopup="menu">${icon("more")}</button>
+        <button class="icon-btn" data-lb="more" data-id="${e.id}" title="More: download, duplicate, delete" aria-haspopup="menu">${icon("more")}</button>
       </td></tr>`; }).join("")}</tbody></table>`;
 }
 
@@ -2692,7 +2692,7 @@ function openRowMenu(btn, entry) {
   menu.id = "row-menu"; menu.className = "row-menu"; menu.setAttribute("role", "menu");
   menu.innerHTML = `<button role="menuitem" data-lb="download" data-id="${entry.id}">${icon("download")} Download (Excel)</button>
     <button role="menuitem" data-lb="copy" data-id="${entry.id}">${icon("plus")} Duplicate as new entry</button>
-    ${admin ? `<button role="menuitem" class="danger-text" data-lb="delete" data-id="${entry.id}">${icon("trash")} Delete</button>` : ""}`;
+    ${hasLogbook() ? `<button role="menuitem" class="danger-text" data-lb="delete" data-id="${entry.id}">${icon("trash")} Delete</button>` : ""}`;
   document.body.appendChild(menu);
   const r = btn.getBoundingClientRect();
   menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
@@ -3323,10 +3323,10 @@ const GUIDE = [
       <li>Fill in what you know. Anything marked <span class="opt">(optional)</span> can stay empty. Agency and school names you've used before pop up as you type, with their city and number.</li>
       <li>Press <b>Add entry</b>.</li>
     </ol>
-    <p class="tip"><b>On each row:</b> click the <b>status</b> (Open, Pending, Awarded, Paid…) to change it straight away. ${icon("check")} marks it fully paid, ${icon("edit")} edits it, and ${icon("more")} has <b>Download</b>, <b>Duplicate as new entry</b><span class="admin-only"> and <b>Delete</b></span>.</p>
+    <p class="tip"><b>On each row:</b> click the <b>status</b> (Open, Pending, Awarded, Paid…) to change it straight away. ${icon("check")} marks it fully paid, ${icon("edit")} edits it, and ${icon("more")} has <b>Download</b>, <b>Duplicate as new entry</b> and <b>Delete</b>.</p>
     <ul class="plain">
       <li><b>Too many columns?</b> Press <b>Columns</b> and untick the ones you don't need. Your choice is saved for your login.</li>
-      <li><b>Several entries at once:</b> tick the boxes on the left, then Change status, Download Excel<span class="admin-only"> or Delete</span>.</li>
+      <li><b>Several entries at once:</b> tick the boxes on the left, then Change status, Download Excel or Delete.</li>
       <li><b>Added by</b> filter: see only what one person entered.</li>
       <li><b>Private:</b> only administrators and logins given logbook access (like the Bookkeeper) can see the logbook.</li>
     </ul>` },
@@ -3953,7 +3953,7 @@ async function onEmployeeAction(e) {
     patch = { role: "admin" };
   } else if (act === "demote") patch = { role: "employee" };
   else if (act === "lb-on") {
-    if (!(await confirmDialog({ title: "Give logbook access?", body: `${name} will be able to see <b>every</b> Agency logbook entry (sales, purchases, bids, invoices and amounts) and add or edit entries. Only the administrator can delete entries.`, confirmText: "Give access" }))) return;
+    if (!(await confirmDialog({ title: "Give logbook access?", body: `${name} will be able to see <b>every</b> Agency logbook entry (sales, purchases, bids, invoices and amounts), and add, edit or delete entries.`, confirmText: "Give access" }))) return;
     patch = { can_logbook: true };
   } else if (act === "lb-off") patch = { can_logbook: false };
   b.disabled = true;
