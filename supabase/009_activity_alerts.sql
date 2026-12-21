@@ -53,7 +53,7 @@ returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if new.status is distinct from old.status then
     insert into public.notification_queue (kind, title, body, url, tag, exclude_user)
-    values ('logbook',
+    values ('status',
             coalesce(public.actor_name(auth.uid()), 'Someone') || ' marked an entry ' || coalesce(new.status, '(no status)'),
             new.entry_type
               || coalesce(nullif(' · ' || left(coalesce(nullif(new.agency, ''), nullif(new.school, ''), nullif(new.supplier, ''), nullif(new.description, ''), ''), 60), ' · '), '')

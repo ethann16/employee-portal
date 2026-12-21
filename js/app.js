@@ -559,21 +559,20 @@ async function disablePush() {
 function renderPushControls() {
   const box = $("#push-status");
   if (!box) return;
-  const admin = state.profile?.role === "admin";
-  if (!admin) { box.innerHTML = ""; return; }
   let html;
   if (!pushState.supported) {
     html = isIOS() && !isStandalone()
       ? `<p class="small">On iPhone, notifications work only from the installed app. Add it to your Home Screen first (steps above), open it from the new icon, then tap the bell at the top again.</p>`
       : `<p class="small">This browser can't receive notifications. Use Chrome on Android, Safari on iPhone (installed app), or Chrome, Edge or Safari on a computer.</p>`;
   } else if (pushState.on) {
-    html = `<p class="small"><span class="badge b-approved">On</span> This device will be told who uploaded or renamed which file, new logbook entries and status changes, people waiting for approval, and overdue invoices (every morning at 8:00).</p>
+    html = `<p class="small"><span class="badge b-approved">On</span> This device gets the alerts ticked below.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="push-test">${icon("bell")} Send a test</button><button class="btn ghost" id="push-off">Turn off on this device</button></div>`;
   } else {
-    html = `<p class="small">Get an alert on this device whenever someone uploads or renames a file, adds a logbook entry or changes its status, when a new person is waiting for approval, and every morning if invoices are overdue.</p>
+    html = `<p class="small">Turn this on to get the alerts ticked below on this device.</p>
       <button class="btn primary" id="push-on">${icon("bell")} Turn on notifications</button>`;
   }
-  box.innerHTML = html;
+  box.innerHTML = `${html}<div id="alert-choices" style="margin-top:14px"></div>`;
+  renderMyAlertChoices($("#alert-choices", box));
   const run = (id, fn, done) => { const b = $(id); if (b) b.addEventListener("click", async () => {
     b.disabled = true;
     try { await fn(); if (done) toast(done, "success"); } catch (e) { toast(e.message || String(e), "error"); }
@@ -582,6 +581,66 @@ function renderPushControls() {
   run("#push-on", enablePush, "Notifications are on for this device");
   run("#push-off", disablePush, "Notifications turned off for this device");
   run("#push-test", async () => { const { error } = await sb.rpc("send_test_notification"); if (error) throw error; }, "Test sent. It should arrive in a few seconds.");
+}
+
+// ---- Which alerts each login gets (SQL 010) ----
+const ALERT_TYPES = [
+  ["upload", "New uploads", "Who uploaded which file, and new versions"],
+  ["rename", "Files renamed", "Old name and new name"],
+  ["signup", "New people", "Someone is waiting for approval"],
+  ["logbook", "New logbook entries", "Who added what (an import counts as one)"],
+  ["status", "Logbook status changes", "Marked Awarded, Paid and so on"],
+  ["overdue", "Overdue invoices", "Every morning at 8:00"],
+  ["bids", "Bid dates coming up", "Pre-bid, deadline and opening, at 8:00"],
+  ["permits", "Permits expiring", "30, 14, 7, 3 and 1 days before"],
+];
+
+async function loadAlertSettings() {
+  const { data, error } = await sb.rpc("get_alert_settings");
+  if (error) throw error;
+  return data || [];
+}
+
+function alertChecksHtml(row, name) {
+  return `<div class="alert-checks">${ALERT_TYPES.filter(([k]) => row.allowed.includes(k)).map(([k, label, sub]) => `
+    <label class="check-row"><input type="checkbox" name="${name}" value="${k}" ${row.kinds.includes(k) ? "checked" : ""}><span><b>${esc(label)}</b><small>${esc(sub)}</small></span></label>`).join("")}</div>`;
+}
+
+async function saveAlertChoices(userId, box) {
+  const kinds = [...box.querySelectorAll("input[type=checkbox]:checked")].map((i) => i.value);
+  const { error } = await sb.rpc("set_alert_settings", { p_user: userId, p_kinds: kinds });
+  if (error) { toast(error.message, "error"); return false; }
+  return true;
+}
+
+async function renderMyAlertChoices(box) {
+  if (!box) return;
+  box.innerHTML = `<p class="small muted">Loading your alert choices…</p>`;
+  let row;
+  try { row = (await loadAlertSettings()).find((r) => r.user_id === state.profile.id); } catch { box.innerHTML = ""; return; }
+  if (!row) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="small" style="font-weight:600;margin-bottom:6px">Alerts I get</div>${alertChecksHtml(row, "my-alert")}
+    <p class="small muted" style="margin-top:6px">${state.profile.role === "admin" ? "Choose what each employee gets in <b>Employees &amp; logins</b> → <b>Alerts</b>." : "Tick what you'd like. Your administrator can also change these."}</p>`;
+  box.addEventListener("change", async () => { if (await saveAlertChoices(state.profile.id, box)) toast("Alert choices saved", "success"); });
+}
+
+async function openAlertSettingsFor(p) {
+  let row;
+  try { row = (await loadAlertSettings()).find((r) => r.user_id === p.id); } catch (e) { return toast(e.message || String(e), "error"); }
+  if (!row) return toast("Alerts can only be set for active logins.", "error");
+  const name = esc(p.full_name || p.username || p.email);
+  const m = openModal(`
+    <div class="modal-head">${icon("bell")}<h2>Alerts for ${name}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body">
+      <p class="small muted">Tick the phone alerts ${name} should get. ${p.role === "admin" ? "" : row.allowed.includes("logbook") ? "Upload alerts are for administrators only, because employees can't see each other's files." : "Logbook alerts appear here once this login has logbook access. Upload alerts are for administrators only."}</p>
+      ${alertChecksHtml(row, "emp-alert")}
+      <p class="small ${row.devices ? "" : "danger-text"}" style="margin-top:10px">${row.devices ? `${icon("check")} Alerts are turned on on ${row.devices} device${row.devices === 1 ? "" : "s"}.` : `Not turned on on any phone yet. ${name} needs to open the app, tap <b>Get the app</b> → <b>Turn on notifications</b>.`}</p>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="alerts-save">Save</button></div>`, "medium");
+  $("#alerts-save", m.el).addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    if (await saveAlertChoices(p.id, m.el)) { toast("Saved", "success"); m.close(); } else e.target.disabled = false;
+  });
 }
 
 function openAppDialog() {
@@ -2896,7 +2955,8 @@ const GUIDE = [
       <li><b>Android:</b> open it in <b>Chrome</b> → ⋮ menu → <b>Install app</b>.</li>
       <li>Inside the app, tap the bell or phone icon at the top → <b>Turn on notifications</b> → Allow.</li>
     </ol>
-    <p class="admin-only">Administrators get an alert saying <b>who</b> did <b>what</b>: each upload or new version (with the file name, folder and month), renamed files, new logbook entries (an import counts as one alert) and status changes such as Awarded or Paid. You never get alerts for your own actions.</p>
+    <p class="admin-only">Administrators get an alert saying <b>who</b> did <b>what</b>: each upload or new version (with the file name, folder and month), renamed files, new logbook entries (an import counts as one alert) and status changes such as Awarded or Paid. You never get alerts for your own actions. Untick the ones you don't want in <b>Phone app and alerts</b>, and choose what each employee gets in <b>Employees &amp; logins</b> → <b>Alerts</b>.</p>
+    <p class="emp-only">Tick the alerts you want in <b>Get the app</b>. Your administrator can also choose them for you.</p>
     <p class="tip">Updates install themselves. Just close and reopen the app.</p>` },
   { id: "backup", for: "admin", ic: "download", title: "Back up everything (weekly)", go: "backup", body: `
     <ol class="steps">
@@ -3420,12 +3480,13 @@ function renderEmployeesPanel() {
     ${people.map((p) => {
       const me = p.id === state.profile.id;
       const n = state.docs.filter((d) => d.owner_id === p.id && !d.deleted_at).length;
-      const actions = me ? `<span class="small faint">This is you</span>` : [
+      const actions = me ? `<span class="small faint">This is you</span> <button class="btn sm ghost" data-emp="alerts" data-id="${p.id}">${icon("bell")} Alerts</button>` : [
         p.status === "pending" ? `<button class="btn sm primary" data-emp="approve" data-id="${p.id}">${icon("check")} Approve</button>` : "",
         p.status === "disabled" ? `<button class="btn sm" data-emp="approve" data-id="${p.id}">Re-enable</button>` : "",
         p.status !== "disabled" ? `<button class="btn sm" data-emp="disable" data-id="${p.id}">${p.status === "pending" ? "Deny" : "Disable"}</button>` : "",
         p.status === "active" ? `<button class="btn sm ghost" data-emp="${p.role === "admin" ? "demote" : "promote"}" data-id="${p.id}">${p.role === "admin" ? "Remove admin" : "Make admin"}</button>` : "",
         p.role !== "admin" && p.status === "active" ? `<button class="btn sm ${p.can_logbook ? "" : "ghost"}" data-emp="${p.can_logbook ? "lb-off" : "lb-on"}" data-id="${p.id}" title="${p.can_logbook ? "Remove access to the Agency logbook" : "Let this account see and add to the Agency logbook"}">${icon("book")} ${p.can_logbook ? "Remove logbook access" : "Give logbook access"}</button>` : "",
+        p.status === "active" ? `<button class="btn sm ghost" data-emp="alerts" data-id="${p.id}">${icon("bell")} Alerts</button>` : "",
         p.username ? `<button class="btn sm ghost" data-emp="password" data-id="${p.id}">${icon("key")} Reset password</button>` : "",
       ].join(" ");
       return `<tr>
@@ -3445,6 +3506,7 @@ async function onEmployeeAction(e) {
   const act = b.dataset.emp;
   const name = esc(p.full_name || p.username || p.email);
   if (act === "password") return openLoginForm(p);
+  if (act === "alerts") return openAlertSettingsFor(p);
   let patch;
   if (act === "approve") patch = { status: "active" };
   else if (act === "disable") {
