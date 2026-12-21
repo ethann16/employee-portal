@@ -295,7 +295,7 @@ async function loadData() {
   const [docsRes, profRes, lbRes, ctRes, pmRes, sfRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
-    sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000),
+    hasLogbook() ? sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000) : Promise.resolve({ data: [] }),
     sb.from("contacts").select("*").order("name").limit(5000),
     sb.from("permits").select("*").order("expires_on", { nullsFirst: false }).limit(1000),
     sb.from("subfolders").select("*").order("path").limit(5000),
@@ -1100,7 +1100,7 @@ function renderEmployeeTabs() {
     + navGroup("Files")
     + navItem("files", t === "files", myDocs().length) + navItem("months", t === "months")
     + navGroup("Business")
-    + navItem("logbook", t === "logbook", state.logbook.length)
+    + (hasLogbook() ? navItem("logbook", t === "logbook", state.logbook.length) : "")
     + navItem("directory", t === "directory", state.contacts.length, false, "secondary") + navItem("permits", t === "permits", null, false, "secondary")
     + navGroup("Help")
     + navItem("guide", t === "guide", null, false, "secondary")
@@ -1112,7 +1112,8 @@ function renderEmployeeTab() {
   setPageHead(state.empTab);
   const body = $("#emp-body");
   if (state.empTab === "home") return renderHomePanel(body);
-  if (state.empTab === "logbook") return renderLogbookPanel(body);
+  if (state.empTab === "logbook" && hasLogbook()) return renderLogbookPanel(body);
+  if (state.empTab === "logbook") { state.empTab = "home"; return renderEmployeeTab(); }
   if (state.empTab === "directory") return renderDirectoryPanel(body);
   if (state.empTab === "permits") return renderPermitsPanel(body);
   if (state.empTab === "guide") return renderGuidePanel(body);
@@ -1371,7 +1372,12 @@ function setPageHead(key) {
   document.title = key === "home" ? COMPANY_NAME : `${sec.title} · ${COMPANY_NAME}`;
 }
 
+// The Agency logbook (with bids and money) is private: admin and accounts
+// given "Logbook access" (e.g. the Bookkeeper). The database enforces this too.
+const hasLogbook = () => state.profile?.role === "admin" || !!state.profile?.can_logbook;
+
 function goSection(key) {
+  if (key === "logbook" && !hasLogbook()) key = "home";
   if (state.view === "admin") { state.tab = key === "files" ? "mine" : key; renderAdminTab(); }
   else { state.empTab = key; renderEmployeeTab(); }
   window.scrollTo(0, 0);
@@ -1667,8 +1673,8 @@ function updateHome() {
   const q = (go, ic, title, sub, primary = false) => `<button class="quick-btn ${primary ? "primary" : ""}" data-home-go="${go}">${icon(ic)}<span><b>${title}</b><small>${sub}</small></span></button>`;
   $("#home-quick").innerHTML = [
     q("upload", "upload", "Upload files", "Send Excel, PDF or photos", true),
-    q("new-entry", "book", "New logbook entry", "Collection, purchase, bid…"),
-    q("import", "csv", "Import into logbook", "From Excel or a PhilGEPS notice"),
+    hasLogbook() ? q("new-entry", "book", "New logbook entry", "Collection, purchase, bid…") : "",
+    hasLogbook() ? q("import", "csv", "Import into logbook", "From Excel or a PhilGEPS notice") : "",
     admin ? q("new-login", "key", "Create a login", "For a new person or role") : q("months", "calendar", "Browse by month", "Your files by month and folder"),
     admin ? q("bids", "clock", "Open bids", "Upcoming PhilGEPS dates") : q("guide", "help", "How to use the portal", "Step-by-step guide"),
     admin ? q("backup", "download", "Download a backup", backupAge().replace(" on this device", "")) : "",
@@ -1851,7 +1857,7 @@ function updateMonths() {
       ${nav.category != null ? `<span class="sep">/</span>${nav.sub ? `<button class="crumb" data-sub="">${esc(nav.category)}</button>` : `<span class="crumb current">${esc(nav.category)}</span>`}` : ""}
       ${nav.category != null && nav.sub ? nav.sub.split("/").map((part, i, arr) => `<span class="sep">/</span>${i === arr.length - 1 ? `<span class="crumb current">${esc(part)}</span>` : `<button class="crumb" data-sub="${esc(arr.slice(0, i + 1).join("/"))}">${esc(part)}</button>`}`).join("") : ""}
     </div>
-    ${nav.month ? `<div style="display:flex;gap:8px"><button class="btn sm" data-goto-logbook="${key}">${icon("book")} Logbook for ${MONTH_NAMES[nav.month - 1]}</button><button class="btn sm" data-m-export>${icon("csv")} Export list</button></div>` : `<span class="small muted">Click a month to open its folders</span>`}`;
+    ${nav.month ? `<div style="display:flex;gap:8px">${hasLogbook() ? `<button class="btn sm" data-goto-logbook="${key}">${icon("book")} Logbook for ${MONTH_NAMES[nav.month - 1]}</button>` : ""}<button class="btn sm" data-m-export>${icon("csv")} Export list</button></div>` : `<span class="small muted">Click a month to open its folders</span>`}`;
 
   if (!nav.month) {
     const nowKey = thisMonthKey();
@@ -1885,7 +1891,7 @@ function updateMonths() {
         <div class="cat-icon">${icon("folder")}</div>
         <div><div class="cat-name">${esc(it.name)}</div><div class="small muted">${it.files} file${it.files === 1 ? "" : "s"}${it.recent && it.files ? ` · last ${relTime(it.recent)}` : ""}${sortHint(it)}</div></div>
       </button>`;
-    }).join("")}${arranging ? "</div>" : `
+    }).join("")}${arranging || !hasLogbook() ? "</div>" : `
       <button class="cat-card logbook-card" data-goto-logbook="${key}">
         <div class="cat-icon">${icon("book")}</div>
         <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}${lb.filter(isReceivable).length ? ` · ${lb.filter(isReceivable).length} unpaid` : ""}</div></div>
@@ -2715,7 +2721,7 @@ const GUIDE = [
 
 function renderGuidePanel(body) {
   const role = state.view === "admin" ? "admin" : "employee";
-  const items = GUIDE.filter((g) => g.for === "all" || g.for === role);
+  const items = GUIDE.filter((g) => (g.for === "all" || g.for === role) && (hasLogbook() || g.go !== "logbook"));
   const goLabel = { files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
   body.innerHTML = `<div class="stack guide ${role}">
     <section class="card guide-hero">
@@ -3060,11 +3066,12 @@ function renderEmployeesPanel() {
         p.status === "disabled" ? `<button class="btn sm" data-emp="approve" data-id="${p.id}">Re-enable</button>` : "",
         p.status !== "disabled" ? `<button class="btn sm" data-emp="disable" data-id="${p.id}">${p.status === "pending" ? "Deny" : "Disable"}</button>` : "",
         p.status === "active" ? `<button class="btn sm ghost" data-emp="${p.role === "admin" ? "demote" : "promote"}" data-id="${p.id}">${p.role === "admin" ? "Remove admin" : "Make admin"}</button>` : "",
+        p.role !== "admin" && p.status === "active" ? `<button class="btn sm ${p.can_logbook ? "" : "ghost"}" data-emp="${p.can_logbook ? "lb-off" : "lb-on"}" data-id="${p.id}" title="${p.can_logbook ? "Remove access to the Agency logbook" : "Let this account see and add to the Agency logbook"}">${icon("book")} ${p.can_logbook ? "Remove logbook access" : "Give logbook access"}</button>` : "",
         p.username ? `<button class="btn sm ghost" data-emp="password" data-id="${p.id}">${icon("key")} Reset password</button>` : "",
       ].join(" ");
       return `<tr>
         <td><div class="person">${avatarHtml(p)}<div><div>${esc(p.full_name || "")}</div><div class="email">${esc(accountOf(p))}</div></div></div></td>
-        <td>${badge(p.role, p.role === "admin" ? "Admin" : "Employee")}</td>
+        <td>${badge(p.role, p.role === "admin" ? "Admin" : "Employee")}${p.role !== "admin" && p.can_logbook ? `<div class="small" style="margin-top:4px;color:var(--brand)">${icon("book")} Logbook access</div>` : ""}</td>
         <td>${badge(p.status, { pending: "Waiting for approval", active: "Active", disabled: "Disabled" }[p.status])}</td>
         <td>${n}</td>
         <td class="nowrap">${fmtDate(p.created_at, false)}</td>
@@ -3088,6 +3095,10 @@ async function onEmployeeAction(e) {
     if (!(await confirmDialog({ title: "Make administrator?", body: `${name} will be able to see, download and delete <b>every</b> employee's files and manage access.`, confirmText: "Make admin" }))) return;
     patch = { role: "admin" };
   } else if (act === "demote") patch = { role: "employee" };
+  else if (act === "lb-on") {
+    if (!(await confirmDialog({ title: "Give logbook access?", body: `${name} will be able to see <b>every</b> Agency logbook entry (sales, purchases, bids, invoices and amounts) and add or edit entries. Only the administrator can delete entries.`, confirmText: "Give access" }))) return;
+    patch = { can_logbook: true };
+  } else if (act === "lb-off") patch = { can_logbook: false };
   b.disabled = true;
   const { error } = await sb.from("profiles").update(patch).eq("id", p.id);
   if (error) { b.disabled = false; return toast(error.message, "error"); }
@@ -3128,7 +3139,7 @@ function openLoginForm(person = null) {
         <span class="small faint">Small letters and numbers, no spaces. You can use . _ or -</span></label>`}
       <label class="field"><span>Password</span><span class="pw-wrap"><input class="input" name="password" value="${esc(pw)}" minlength="8" maxlength="72" autocomplete="new-password" required><button type="button" class="pw-eye" id="lg-new" title="Make another password">${icon("refresh")}</button></span>
         <span class="small faint">At least 8 characters. We suggest an easy-to-type one; they can change it later.</span></label>
-      ${person ? "" : `<label class="field"><span>Access</span><select class="select" name="role"><option value="employee">Employee (uploads, logbook, directory)</option><option value="admin">Administrator (sees everything)</option></select></label>`}
+      ${person ? "" : `<label class="field"><span>Access</span><select class="select" name="role"><option value="employee">Employee (uploads their own files)</option><option value="logbook">Employee + Agency logbook (e.g. Bookkeeper)</option><option value="admin">Administrator (sees everything)</option></select></label>`}
       <div class="danger-text small" id="lg-err" hidden></div>
     </form></div>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lg-save">${person ? "Save new password" : "Create login"}</button></div>`, "medium");
@@ -3148,7 +3159,14 @@ function openLoginForm(person = null) {
     btn.disabled = true; btn.textContent = "Saving…";
     try {
       if (person) await callManageUsers({ action: "set_password", user_id: person.id, password });
-      else await callManageUsers({ action: "create", username, full_name: f.full_name.value.trim(), password, role: f.role.value });
+      else {
+        const role = f.role.value;
+        const out = await callManageUsers({ action: "create", username, full_name: f.full_name.value.trim(), password, role: role === "admin" ? "admin" : "employee" });
+        if (role === "logbook" && out.id) {
+          const { error } = await sb.from("profiles").update({ can_logbook: true }).eq("id", out.id);
+          if (error) toast(`Login made, but logbook access wasn't saved: ${error.message}. Use "Give logbook access" in the list.`, "error");
+        }
+      }
     } catch (e2) {
       err.textContent = e2.message; err.hidden = false; btn.disabled = false; btn.textContent = person ? "Save new password" : "Create login";
       return;
