@@ -2106,7 +2106,7 @@ function renderLogbookPanel(body) {
         <label class="field">Month<input type="month" class="input" id="lb-month" value="${esc(f.month)}"></label>
         <label class="field">Type<select class="select" id="lb-type"><option value="">All types</option>${LB_TYPES.map((t) => `<option ${t === f.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label class="field">Status<select class="select" id="lb-status"><option value="">Any status</option>${LB_STATUSES.map((t) => `<option ${t === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        ${admin ? `<label class="field">Encoded by<select class="select" id="lb-person"></select></label>` : ""}
+        ${admin ? `<label class="field">Added by<select class="select" id="lb-person"></select></label>` : ""}
         <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, supplier, city, number, reference" value="${esc(f.q)}"></label>
         <div style="display:flex;gap:8px">
           <button class="btn" id="lb-all">All months</button>
@@ -2181,8 +2181,9 @@ function updateLogbook() {
   const admin = state.profile.role === "admin";
   const personSel = $("#lb-person");
   if (personSel) {
-    const people = state.profiles.filter((p) => state.logbook.some((e) => e.created_by === p.id));
-    personSel.innerHTML = `<option value="">Everyone</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join("")}`;
+    // Only the admin and logins with logbook access (e.g. Bookkeeper) can add entries.
+    const people = state.profiles.filter((p) => p.role === "admin" || p.can_logbook || state.logbook.some((e) => e.created_by === p.id));
+    personSel.innerHTML = `<option value="">Bookkeeper &amp; Admin</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join("")}`;
     personSel.value = state.lbFilters.person;
   }
   const rows = filteredLogbook();
@@ -2433,7 +2434,7 @@ async function onLogbookAction(ev) {
 }
 
 function logbookCsv(list) {
-  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Description", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Encoded by"],
+  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Description", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by"],
     list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.description, e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name])];
 }
 
