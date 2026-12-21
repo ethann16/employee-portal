@@ -465,7 +465,7 @@ table.data td, table.data th { overflow-wrap: normal; word-break: normal; hyphen
   table.data td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; border: none; text-align: right; min-width: 0 !important; max-width: none !important; white-space: normal; }
   table.data td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: none; }
   table.data td[data-label=""]::before { content: none; }
-  table.data td:empty, table.data td.num:empty { display: none; }
+  table.data td:empty, table.data td.num:empty, table.data td.blank { display: none; }
   table.data td > * { min-width: 0; }
   table.data td.actions { justify-content: flex-start; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 10px; }
   table.data td.actions .icon-btn { width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 10px; }
@@ -908,3 +908,60 @@ select.status-select { font-size: 13.5px; height: 32px; }
   .sidebar .tab { height: auto; min-height: 40px; padding-top: 7px; padding-bottom: 7px; }
 }
 @media (min-width: 1000px) { #lb-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ---------- Layout choices (per login, Layout settings) ---------- */
+/* Folders as a list: one folder per line, full width. */
+html.folders-list .month-grid, html.folders-list .cat-grid { grid-template-columns: 1fr; gap: 6px; }
+html.folders-list .month-card { min-height: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+html.folders-list .month-name { min-width: 150px; }
+html.folders-list .cat-card { padding-top: 10px; padding-bottom: 10px; }
+
+/* Layout settings dialog */
+.lay-group { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lay-group legend { font-weight: 650; margin-bottom: 6px; padding: 0; }
+.lay-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.lay-opt { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; background: var(--surface); }
+.lay-opt:has(input:checked) { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.lay-opt input { accent-color: var(--brand); width: 18px; height: 18px; margin: 0; }
+.lay-opt small { display: block; color: var(--muted); font-weight: 400; }
+
+/* Lists as boxes: each row becomes a box, several boxes per line. (Phones always use boxes.) */
+@media (min-width: 721px) {
+  html.lists-boxes .table-wrap { overflow: visible; }
+  html.lists-boxes table.data,html.lists-boxes table.data tbody { display: block; width: 100%; }
+  html.lists-boxes table.data thead { display: none; }
+  html.lists-boxes table.data tbody tr { display: block; margin: 10px 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+  html.lists-boxes table.data tbody tr.overdue { border-color: #f3c7c1; background: #fff7f6; }
+  html.lists-boxes table.data tbody tr.group { margin: 16px 12px 0; padding: 0 2px; border: none; box-shadow: none; background: none; }
+  html.lists-boxes table.data tbody tr.group td { padding: 0; font-weight: 650; background: none; }
+  html.lists-boxes table.data td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; border: none; text-align: right; min-width: 0 !important; max-width: none !important; white-space: normal; }
+  html.lists-boxes table.data td::before { content: attr(data-label); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; flex: none; }
+  html.lists-boxes table.data td[data-label=""]::before { content: none; }
+  html.lists-boxes table.data td:empty,html.lists-boxes table.data td.num:empty { display: none; }
+  html.lists-boxes table.data td > * { min-width: 0; }
+  html.lists-boxes table.data td.actions { justify-content: flex-start; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 10px; }
+  html.lists-boxes table.data td.actions .icon-btn { width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 10px; }
+  html.lists-boxes table.data td.actions .btn { min-height: 40px; }
+  html.lists-boxes table.data td:has(.doc-cell),html.lists-boxes table.data td:has(.person):first-child { display: block; text-align: left; padding-bottom: 8px; }
+  html.lists-boxes table.data td:has(.doc-cell)::before,html.lists-boxes table.data td:has(.person):first-child::before { content: none; }
+  html.lists-boxes table.data td:has(.person):first-child + td:has(.doc-cell) { border-top: 1px dashed var(--border); padding-top: 8px; }
+  html.lists-boxes table.logbook td:nth-child(1) { font-weight: 650; }
+  html.lists-boxes .status-select { max-width: 60%; }
+  html.lists-boxes table.data tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 12px; }
+  html.lists-boxes table.data tbody tr { margin: 0; }
+  /* Inside a box: label on the left, value on the right, read top to bottom. */
+  html.lists-boxes table.data td { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; align-items: start; text-align: left; justify-content: stretch; }
+  html.lists-boxes table.data td > * { grid-column: 2; }
+  html.lists-boxes table.data td::before { grid-column: 1; grid-row: 1 / span 4; padding-top: 2px; }
+  html.lists-boxes table.data td { justify-items: start; row-gap: 0; padding: 5px 0; grid-auto-rows: min-content; }
+  html.lists-boxes table.data td[data-label=""], html.lists-boxes table.data td.sel-cell { display: block; }
+  html.lists-boxes table.data td.blank { display: none; }
+  html.lists-boxes table.data td.actions { display: flex; }
+  html.lists-boxes table.data td.num { text-align: left; }
+  html.lists-boxes table.data tbody tr.group { grid-column: 1 / -1; margin: 8px 0 0; }
+}
+.view-switch { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
+.view-switch button { border: 0; background: var(--surface); padding: 0 12px; height: 34px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 550; color: var(--muted); }
+.view-switch button + button { border-left: 1px solid var(--border-strong); }
+.view-switch button.on { background: var(--brand-soft); color: var(--brand-dark); }
+@media (max-width: 720px) { .view-switch { display: none; } }

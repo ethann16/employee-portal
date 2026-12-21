@@ -34,7 +34,11 @@ function labelTables() {
   document.querySelectorAll("table.data").forEach((t) => {
     const heads = [...t.querySelectorAll("thead th")].map((th) => th.childNodes[0]?.textContent?.trim() || "");
     t.querySelectorAll("tbody tr:not(.group)").forEach((tr) => {
-      [...tr.children].forEach((td, i) => { if (!td.hasAttribute("data-label")) td.setAttribute("data-label", heads[i] || ""); });
+      [...tr.children].forEach((td, i) => {
+        if (!td.hasAttribute("data-label")) td.setAttribute("data-label", heads[i] || "");
+        // Empty cells are hidden in box view, so a box shows only what's filled in.
+        td.classList.toggle("blank", !td.textContent.trim() && !td.querySelector("input, select, button, img, svg"));
+      });
     });
   });
 }
@@ -127,6 +131,7 @@ const fileIcon = (ext) => `<div class="file-icon ft-${fileKind(ext)}">${esc(ext 
 const badge = (key, label) => `<span class="badge b-${esc(key)}">${esc(label)}</span>`;
 
 const ICONS = {
+  layout: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M10 10v10"/>',
   chat: '<path d="M20 12a8 8 0 0 1-11.7 7.1L4 20l1-4.1A8 8 0 1 1 20 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>',
   send: '<path d="m4 12 16-8-6 16-2.5-6.5z"/><path d="m11.5 13.5 3-3"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
@@ -284,6 +289,9 @@ function teardown() {
   state.profiles = [];
   state.queue = [];
   state.view = null;
+  clearTimeout(state.prefsTimer);
+  state.prefs = {};
+  state.prefsLoaded = false;
 }
 
 // ---------------------------------------------------------------------
@@ -315,7 +323,7 @@ async function loadData() {
     return { ...d, versions, latest: versions[0] || null };
   });
   if (profRes.data) state.profiles = profRes.data;
-  if (!state.prefsLoaded) { state.prefsLoaded = true; await loadPrefs(); }
+  if (!state.prefsLoaded) { state.prefsLoaded = true; await loadPrefs(); applyLayout(); }
 }
 
 function scheduleRefresh() {
@@ -808,6 +816,53 @@ function savePrefs() {
     if (error) console.warn("Could not save personal settings:", error.message);
   }, 700);
 }
+// Layout choices: how lists and folders are arranged (table or boxes,
+// folders as boxes or a list). Saved per login with the other personal
+// settings, so each person keeps their own arrangement on every device.
+const LAYOUT_DEFAULT = { lists: "table", folders: "grid" };
+const LAYOUT_CHOICES = [
+  { key: "lists", label: "Logbook, files and other lists", opts: [["table", "Table", "Rows and columns, like Excel"], ["boxes", "Boxes", "Each entry in its own box"]] },
+  { key: "folders", label: "Months and folders", opts: [["grid", "Boxes", "Side by side"], ["list", "A list", "One under the other"]] },
+];
+const currentLayout = () => ({ ...LAYOUT_DEFAULT, ...(state.prefs?.layout || {}) });
+function applyLayout(l = currentLayout()) {
+  const c = document.documentElement.classList;
+  c.toggle("lists-boxes", l.lists === "boxes");
+  c.toggle("folders-list", l.folders === "list");
+  for (const b of document.querySelectorAll("[data-view-switch]")) b.classList.toggle("on", b.dataset.viewSwitch === l.lists);
+}
+function setLayout(next) { state.prefs.layout = next; applyLayout(next); savePrefs(); }
+// Quick Table / Boxes switch shown above the logbook and file lists.
+const viewSwitchHtml = () => { const v = currentLayout().lists; return `<span class="view-switch" role="group" aria-label="Show as">
+  <button type="button" data-view-switch="table" class="${v === "table" ? "on" : ""}" title="Show as a table with columns">${icon("sheet")} Table</button>
+  <button type="button" data-view-switch="boxes" class="${v === "boxes" ? "on" : ""}" title="Show each entry in its own box">${icon("layout")} Boxes</button></span>`; };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-view-switch]");
+  if (b && state.prefs) setLayout({ ...currentLayout(), lists: b.dataset.viewSwitch });
+});
+
+function openLayoutDialog() {
+  const l = currentLayout();
+  const m = openModal(`
+    <div class="modal-head">${icon("layout")}<h2>Layout</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body stack" id="lay-form">
+      <p class="small muted" style="margin:0">Choose how things are arranged for you. Changes show right away and are saved to your login. Other people keep their own layout. (On a phone, lists always show as boxes.)</p>
+      ${LAYOUT_CHOICES.map((g) => `<fieldset class="lay-group"><legend>${g.label}</legend><div class="lay-opts">
+        ${g.opts.map(([v, t, sub]) => `<label class="lay-opt"><input type="radio" name="${g.key}" value="${v}" ${l[g.key] === v ? "checked" : ""}><span>${t}${sub ? `<small>${sub}</small>` : ""}</span></label>`).join("")}
+      </div></fieldset>`).join("")}
+    </div>
+    <div class="modal-foot"><button class="btn" id="lay-reset">Back to the usual layout</button><button class="btn primary" data-close>Done</button></div>`, "medium");
+  const save = setLayout;
+  m.el.addEventListener("change", (e) => {
+    const r = e.target.closest('input[type="radio"]');
+    if (r) save({ ...currentLayout(), [r.name]: r.value });
+  });
+  $("#lay-reset", m.el).addEventListener("click", () => {
+    save({ ...LAYOUT_DEFAULT });
+    for (const r of m.el.querySelectorAll('input[type="radio"]')) r.checked = LAYOUT_DEFAULT[r.name] === r.value;
+  });
+}
+
 // Count how often a folder is opened or uploaded to ("Most used").
 function bumpFolderUse(path) {
   if (!path) return;
@@ -1671,6 +1726,7 @@ function shellHtml(navId, bodyId) {
       <nav class="tabs" id="${navId}"></nav>
       <div class="sb-foot">
         ${state.view === "admin" ? `<button class="sb-item" id="sb-backup" data-tip-sub="Every file and list, in one zip">${icon("download")}<span class="sb-label">Download a backup</span></button>` : ""}
+        <button class="sb-item" id="sb-layout" data-tip-sub="Show lists as a table or as boxes">${icon("layout")}<span class="sb-label">Layout</span></button>
         <button class="sb-item" id="sb-app" data-tip-sub="Install the app and turn on notifications">${icon("bell")}<span class="sb-label">Phone app and alerts</span></button>
         <button class="sb-item" id="sb-collapse" data-tip="Expand menu" data-tip-sub="Show the names next to the icons">${icon("sidebar")}<span class="sb-label">Collapse menu</span></button>
       </div>
@@ -1716,6 +1772,7 @@ function bindShell() {
   bindSidebarTips();
   mountHelpBot();
   $("#sb-app").addEventListener("click", () => openAppDialog());
+  $("#sb-layout").addEventListener("click", () => openLayoutDialog());
   $("#sb-backup")?.addEventListener("click", () => downloadBackup());
   $("#sb-collapse").addEventListener("click", () => {
     const sh = $("#shell");
@@ -1857,6 +1914,7 @@ function openMoreSheet() {
       ${admin ? item("trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`) : ""}
       ${item("guide", "How to use the portal, step by step")}
       ${admin ? `<button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>` : ""}
+      <button class="sheet-item" data-go="layout">${icon("layout")}<div><div class="sheet-title">Layout</div><div class="small muted">Show lists as a table or as boxes</div></div></button>
       <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app${admin ? " and turn on notifications" : ""}</div></div></button>
     </div>`);
   m.el.addEventListener("click", (e) => {
@@ -1864,6 +1922,7 @@ function openMoreSheet() {
     if (!b) return;
     m.close();
     if (b.dataset.go === "app") return openAppDialog();
+    if (b.dataset.go === "layout") return openLayoutDialog();
     if (b.dataset.go === "backup") return downloadBackup();
     goSection(b.dataset.go);
   });
@@ -1896,6 +1955,7 @@ function renderAdminTab() {
           <button class="btn" id="f-clear" title="Clear filters">Clear</button>
           <button class="btn ${state.group ? "primary" : ""}" id="f-group" title="Group rows by employee">${icon("users")} By employee</button>
           <button class="btn" id="f-export" title="Download this list as a CSV file">${icon("csv")} Export list</button>
+          ${viewSwitchHtml()}
         </div>
       </div>
       <div class="table-wrap" id="sub-table"></div>
@@ -2574,6 +2634,7 @@ function renderLogbookPanel(body) {
           <button class="btn" id="lb-all">All months</button>
           <button class="btn" id="lb-import">${icon("upload")} Import</button>
           <button class="btn" id="lb-export" title="Download the entries shown below as an Excel file">${icon("download")} Download Excel</button>
+          ${viewSwitchHtml()}
           <button class="btn" id="lb-cols" title="Choose which columns to show">${icon("sheet")} Columns</button>
           <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
         </div>
@@ -3238,6 +3299,7 @@ const GUIDE = [
       <li><b>Home</b> shows what needs your attention and shortcuts to common jobs.</li>
       <li><b>Months</b> → a month → a folder → a subfolder. The path at the top (for example <i>2026 / December / Schools</i>) takes you back a step.</li>
       <li><b>Questions?</b> Tap the green chat bubble at the bottom-right and type your question, or search this Guide.</li>
+      <li><b>Table or boxes:</b> press <b>Table</b> or <b>Boxes</b> above the logbook or file list, or open <b>Layout</b> (bottom of the left menu; on a phone, under More) to also show months and folders as boxes or as a list. Your choice is saved to your login and doesn't change anyone else's screen.</li>
     </ul>` },
   { id: "start-admin", for: "admin", ic: "flag", title: "First-time setup (do this once)", go: null, body: `
     <ol class="steps">
@@ -3503,7 +3565,7 @@ const BOT_KEYS = {
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
   phone: "phone app install notification alert iphone android mobile", backup: "backup save download everything zip",
-  navigate: "find way around menu navigate where page more bottom bar sidebar home back lost help",
+  navigate: "find way around menu navigate where page more bottom bar sidebar home back lost help layout arrange arrangement view table boxes box cards columns list grid look",
   activity: "history log activity who did what audit track changes sign in login deleted edited",
 };
 
@@ -4063,8 +4125,11 @@ function openAccountDialog() {
         <label class="field"><span>Type it again</span><input class="input" name="password2" type="password" autocomplete="new-password" required></label>
         <div class="danger-text small" id="ac-err" hidden></div>
       </form>` : `<p class="small muted" style="margin:0">You sign in with Google, so your password is your Google password. Change it in your Google account.</p>`}
+      <div class="section-mini">How the portal looks</div>
+      <button class="btn" id="ac-layout" type="button" style="justify-self:start">${icon("layout")} Layout: table or boxes</button>
     </div>
     <div class="modal-foot"><button class="btn" data-close>Close</button>${p.username ? `<button class="btn primary" id="ac-save">Save new password</button>` : ""}</div>`, "medium");
+  $("#ac-layout", m.el).addEventListener("click", () => { m.close(); openLayoutDialog(); });
   if (!p.username) return;
   const f = $("#ac-form", m.el);
   $("#ac-eye", m.el).addEventListener("click", () => { const t = f.password.type === "password" ? "text" : "password"; f.password.type = t; f.password2.type = t; });
