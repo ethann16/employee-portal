@@ -567,10 +567,10 @@ function renderPushControls() {
       ? `<p class="small">On iPhone, notifications work only from the installed app. Add it to your Home Screen first (steps above), open it from the new icon, then tap the bell at the top again.</p>`
       : `<p class="small">This browser can't receive notifications. Use Chrome on Android, Safari on iPhone (installed app), or Chrome, Edge or Safari on a computer.</p>`;
   } else if (pushState.on) {
-    html = `<p class="small"><span class="badge b-approved">On</span> This device will be notified about new uploads, people waiting for approval, and overdue invoices (every morning at 8:00).</p>
+    html = `<p class="small"><span class="badge b-approved">On</span> This device will be told who uploaded or renamed which file, new logbook entries and status changes, people waiting for approval, and overdue invoices (every morning at 8:00).</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="push-test">${icon("bell")} Send a test</button><button class="btn ghost" id="push-off">Turn off on this device</button></div>`;
   } else {
-    html = `<p class="small">Get an alert on this device when someone uploads a file, when a new person is waiting for approval, and every morning if invoices are overdue.</p>
+    html = `<p class="small">Get an alert on this device whenever someone uploads or renames a file, adds a logbook entry or changes its status, when a new person is waiting for approval, and every morning if invoices are overdue.</p>
       <button class="btn primary" id="push-on">${icon("bell")} Turn on notifications</button>`;
   }
   box.innerHTML = html;
@@ -2896,6 +2896,7 @@ const GUIDE = [
       <li><b>Android:</b> open it in <b>Chrome</b> → ⋮ menu → <b>Install app</b>.</li>
       <li>Inside the app, tap the bell or phone icon at the top → <b>Turn on notifications</b> → Allow.</li>
     </ol>
+    <p class="admin-only">Administrators get an alert saying <b>who</b> did <b>what</b>: each upload or new version (with the file name, folder and month), renamed files, new logbook entries (an import counts as one alert) and status changes such as Awarded or Paid. You never get alerts for your own actions.</p>
     <p class="tip">Updates install themselves. Just close and reopen the app.</p>` },
   { id: "backup", for: "admin", ic: "download", title: "Back up everything (weekly)", go: "backup", body: `
     <ol class="steps">
