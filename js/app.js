@@ -865,7 +865,7 @@ function folderBarHtml(ctx, label) {
         <select data-fold-sort aria-label="Sort folders">${Object.entries(FOLDER_SORTS).map(([k, v]) => `<option value="${k}" ${folderSort() === k ? "selected" : ""}>${v}</option>`).join("")}</select>
       </label>
       <button class="btn sm" data-arrange="${esc(ctx)}" title="Drag folders into your own order">${icon("grip")} Arrange</button>
-      ${ctx === "" && state.view === "admin" ? `<button class="btn sm primary" data-new-folder title="Add a folder to every month">${icon("plus")} New folder</button>` : ""}
+      ${ctx === "" ? `<button class="btn sm primary" data-new-folder title="Add a folder to every month">${icon("plus")} New folder</button>` : ""}
     </div>
   </div>`;
 }
@@ -1032,7 +1032,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
 // ---------------------------------------------------------------------
 // Select several rows (tick boxes) and act on them together
 // ---------------------------------------------------------------------
-const selection = { lb: new Set(), docs: new Set() };
+const selection = { lb: new Set(), docs: new Set(), trash: new Set() };
 const selCell = (scope, id) => `<td class="sel-cell" data-label=""><input type="checkbox" class="row-check" data-sel="${scope}" value="${id}" ${selection[scope].has(id) ? "checked" : ""} aria-label="Select this row"></td>`;
 const selHead = (scope, ids) => { const n = ids.filter((id) => selection[scope].has(id)).length; return `<th class="sel-cell"><input type="checkbox" class="row-check" data-sel-all="${scope}" ${n && n === ids.length ? "checked" : ""} aria-label="Select all" title="Select all"></th>`; };
 function pruneSelection(scope, visibleIds) {
@@ -1043,7 +1043,10 @@ function pruneSelection(scope, visibleIds) {
 function bulkBarHtml(scope) {
   const n = selection[scope].size;
   const admin = state.view === "admin";
-  const inner = scope === "lb"
+  const inner = scope === "trash"
+    ? `<button class="btn sm" data-bulk="trash-restore">${icon("restore")} Restore</button>
+       <button class="btn sm danger" data-bulk="trash-purge">${icon("trash")} Delete forever</button>`
+    : scope === "lb"
     ? `<label class="bulk-status">${icon("check")}<select data-bulk-status="lb" aria-label="Change status of the selected entries"><option value="">Change status…</option>${LB_STATUSES.map((t) => `<option>${t}</option>`).join("")}</select></label>
        <button class="btn sm" data-bulk="lb-download">${icon("download")} Download Excel</button>
        ${admin ? `<button class="btn sm danger" data-bulk="lb-delete">${icon("trash")} Delete</button>` : ""}`
@@ -1134,6 +1137,30 @@ async function bulkAction(act) {
     await loadData(); return refreshView();
   }
   if (act === "docs-download") return downloadDocsZip(selectedDocs());
+  if (act === "trash-restore" || act === "trash-purge") {
+    const list = state.docs.filter((d) => selection.trash.has(d.id));
+    if (!list.length) return;
+    const names = `${list.slice(0, 5).map((d) => `• ${esc(d.title)}`).join("<br>")}${list.length > 5 ? `<br>…and ${list.length - 5} more` : ""}`;
+    if (act === "trash-restore") {
+      const { error } = await sb.from("documents").update({ deleted_at: null }).in("id", list.map((d) => d.id));
+      if (error) return toast(error.message, "error");
+      toast(`${list.length} restored`, "success");
+    } else {
+      const nv = list.reduce((n, d) => n + d.versions.length, 0);
+      const ok = await confirmDialog({ title: `Delete ${list.length} file${list.length === 1 ? "" : "s"} forever?`, body: `${names}<br><br>This permanently deletes them and all ${nv} stored file versions. This cannot be undone.`, confirmText: "Delete forever", danger: true, requireCheck: "I understand these files can't be recovered" });
+      if (!ok) return;
+      const paths = list.flatMap((d) => d.versions.map((v) => v.storage_path));
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error: sErr } = await sb.storage.from(BUCKET).remove(paths.slice(i, i + 100));
+        if (sErr) return toast(`Could not delete files: ${sErr.message}`, "error");
+      }
+      const { error } = await sb.from("documents").delete().in("id", list.map((d) => d.id));
+      if (error) return toast(error.message, "error");
+      toast(`${list.length} deleted permanently`, "success");
+    }
+    selection.trash.clear();
+    await loadData(); return refreshView();
+  }
   if (act === "docs-trash") {
     const list = selectedDocs();
     if (!list.length) return;
@@ -2340,7 +2367,7 @@ function updateMonths() {
         <button class="btn sm primary" data-upload-here>${icon("upload")} Upload here</button>
         <button class="btn sm" data-new-sub>${icon("plus")} New subfolder</button>
         ${nav.sub && canDelete(nav.sub) ? `<button class="btn sm ghost danger-text" data-del-sub="${esc(nav.sub)}">${icon("trash")} Delete this empty subfolder</button>` : ""}
-        ${!nav.sub && state.view === "admin" && isCustomFolder(nav.category) ? `<button class="btn sm ghost" data-rename-folder>${icon("edit")} Rename folder</button>${!state.docs.some((d) => d.category === nav.category) && !state.subfolders.some((f) => f.category === nav.category) ? `<button class="btn sm ghost danger-text" data-del-folder>${icon("trash")} Delete this empty folder</button>` : ""}` : ""}
+        ${!nav.sub && isCustomFolder(nav.category) ? `${state.view === "admin" ? `<button class="btn sm ghost" data-rename-folder>${icon("edit")} Rename folder</button>` : ""}${(state.view === "admin" || state.customFolders.find((f) => f.name === nav.category)?.created_by === state.profile.id) && !state.docs.some((d) => d.category === nav.category) && !state.subfolders.some((f) => f.category === nav.category) ? `<button class="btn sm ghost danger-text" data-del-folder>${icon("trash")} Delete this empty folder</button>` : ""}` : ""}
       </div>
       ${kids.length ? `${kids.length > 1 ? folderBarHtml(subCtx, "Subfolders") : ""}<div class="cat-grid sub-grid ${state.arrange === subCtx ? "arrange-grid" : ""}" id="fold-grid">${sortFolders(kids.map((p) => ({ name: p.split("/").pop(), path: `${nav.category}/${p}`, sub: p, ...folderStats(monthDocs.filter((d) => inSub(d, p))) })), subCtx).map((it) => {
         if (state.arrange === subCtx) return arrangeCardHtml(it, "sub-card");
@@ -3192,7 +3219,8 @@ const GUIDE = [
       <li>Press <b>Upload here</b> inside a subfolder to send files straight into it.</li>
     </ol>
     <p class="tip">Subfolders show up in every month. To move a file into one, use the folder button ${icon("folder")} on the file. Admins can delete a subfolder once it's empty.</p>
-    <p class="admin-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. Open it to <b>Rename</b> it, or delete it while it's empty.</p>` },
+    <p class="admin-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. Open it to <b>Rename</b> it, or delete it while it's empty.</p>
+    <p class="emp-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. You can delete a folder you made while it's empty; ask the administrator to rename one.</p>` },
   { id: "find", for: "admin", ic: "calendar", title: "Find a file", go: "months", body: `
     <ol class="steps">
       <li><b>By month:</b> open <b>Months</b>, tap a month, then a folder. Use the arrows to change the year.</li>
@@ -3969,8 +3997,10 @@ function renderTrashPanel() {
   if (!wrap) return;
   const rows = state.docs.filter((d) => d.deleted_at).sort((a, b) => new Date(b.deleted_at) - new Date(a.deleted_at));
   if (!rows.length) { wrap.innerHTML = `<div class="empty">${icon("trash")}<div>The trash is empty.</div></div>`; return; }
-  wrap.innerHTML = `<table class="data"><thead><tr><th>Employee</th><th>Document</th><th>Versions</th><th>Deleted</th><th></th></tr></thead><tbody>
-    ${rows.map((d) => `<tr>
+  pruneSelection("trash", rows.map((d) => d.id));
+  wrap.innerHTML = `${bulkBarHtml("trash")}<table class="data selectable"><thead><tr>${selHead("trash", rows.map((d) => d.id))}<th>Employee</th><th>Document</th><th>Versions</th><th>Deleted</th><th></th></tr></thead><tbody>
+    ${rows.map((d) => `<tr class="${selection.trash.has(d.id) ? "selected" : ""}">
+      ${selCell("trash", d.id)}
       <td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>
       <td><div class="doc-cell">${fileIcon(d.latest?.file_ext)}<div><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="file">${esc(d.latest?.original_filename || "")}</div></div></div></td>
       <td>${d.versions.length}</td>
