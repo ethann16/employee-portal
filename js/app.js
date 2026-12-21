@@ -126,6 +126,8 @@ const fileIcon = (ext) => `<div class="file-icon ft-${fileKind(ext)}">${esc(ext 
 const badge = (key, label) => `<span class="badge b-${esc(key)}">${esc(label)}</span>`;
 
 const ICONS = {
+  chat: '<path d="M20 12a8 8 0 0 1-11.7 7.1L4 20l1-4.1A8 8 0 1 1 20 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>',
+  send: '<path d="m4 12 16-8-6 16-2.5-6.5z"/><path d="m11.5 13.5 3-3"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   alert: '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4"/><path d="M12 17v.01"/>',
@@ -618,6 +620,8 @@ function renderNotConfigured() {
 }
 
 function renderSignIn() {
+  botLog = [];
+  document.body.classList.remove("has-bot");
   state.view = "signin";
   appEl.innerHTML = `<div class="center-screen"><div class="card auth-card">
     <div class="brand-logo"><img src="icons/icon-192.png" alt=""></div>
@@ -1401,6 +1405,7 @@ function bindSidebarTips() {
 
 function bindShell() {
   bindSidebarTips();
+  mountHelpBot();
   $("#sb-app").addEventListener("click", () => openAppDialog());
   $("#sb-backup")?.addEventListener("click", () => downloadBackup());
   $("#sb-collapse").addEventListener("click", () => {
@@ -2909,10 +2914,24 @@ const GUIDE = [
     </dl>` },
 ];
 
+const GUIDE_GO_LABEL = { files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
+
+// Guide topics this login may see (admin-only and logbook topics are hidden from others).
+function visibleGuide() {
+  const role = state.view === "admin" ? "admin" : "employee";
+  return GUIDE.filter((g) => (g.for === "all" || g.for === role) && (hasLogbook() || g.go !== "logbook"));
+}
+
+function guideGo(go) {
+  if (go === "app") return openAppDialog();
+  if (go === "backup") return downloadBackup();
+  goSection(go);
+}
+
 function renderGuidePanel(body) {
   const role = state.view === "admin" ? "admin" : "employee";
   const items = GUIDE.filter((g) => (g.for === "all" || g.for === role) && (hasLogbook() || g.go !== "logbook"));
-  const goLabel = { files: "Open My files", months: "Open Months", all: "Open All files", logbook: "Open the logbook", directory: "Open the Directory", permits: "Open Permits", employees: "Open Employees", app: "Set up the phone app", backup: "Download a backup" };
+  const goLabel = GUIDE_GO_LABEL;
   body.innerHTML = `<div class="stack guide ${role}">
     <section class="card guide-hero">
       <div class="card-body">
@@ -2943,12 +2962,160 @@ function renderGuidePanel(body) {
   body.addEventListener("click", (e) => {
     const b = e.target.closest("[data-guide-go]");
     if (!b) return;
-    const go = b.dataset.guideGo;
-    if (go === "app") return openAppDialog();
-    if (go === "backup") return downloadBackup();
-    if (state.view === "admin") { state.tab = go === "files" ? "mine" : go; renderAdminTab(); }
-    else { state.empTab = go; renderEmployeeTab(); }
-    window.scrollTo(0, 0);
+    guideGo(b.dataset.guideGo);
+  });
+}
+
+// ---------------------------------------------------------------------
+// Help assistant: a free chat bubble (bottom-right) that answers questions
+// about the website from the Guide. No paid AI: it matches keywords.
+// It only knows the topics this login is allowed to see.
+// ---------------------------------------------------------------------
+const BOT_STOP = new Set("a an the i me my we our you your it its is are am was be do does did can could would should will how what where when why who which to of in on at for from with and or if this that there here please pls po ba ko ang sa ng mga na lang just want need way get got have has any some about into then so make".split(" "));
+const BOT_SYN = {
+  rename: ["name", "rename"], name: ["rename"], title: ["name", "rename"],
+  delete: ["remove", "trash"], remove: ["trash", "delete"], erase: ["delete", "trash"], recover: ["restore", "trash"], undo: ["restore", "trash"],
+  phone: ["app", "mobile", "notification"], mobile: ["phone", "app"], install: ["app", "phone"], notification: ["alert", "notification"], alert: ["notification"], iphone: ["phone", "app"], android: ["phone", "app"],
+  money: ["owe", "paid", "balance"], owe: ["balance", "paid"], unpaid: ["owe", "balance"], invoice: ["paid", "owe", "logbook"], receivable: ["owe", "balance"], collect: ["owe", "paid"],
+  excel: ["xlsx", "import", "sheet"], spreadsheet: ["excel", "import"], xlsx: ["excel"], csv: ["import", "excel"], tab: ["import", "sheet"],
+  sort: ["arrange", "order"], order: ["arrange", "sort"], drag: ["arrange"], move: ["arrange"], reorder: ["arrange"],
+  subfolder: ["folder", "subfolder"], province: ["subfolder"], school: ["subfolder", "directory"],
+  login: ["username", "password", "account"], account: ["login", "username"], user: ["login", "username"], username: ["login"], employee: ["login"], bookkeeper: ["login"],
+  password: ["password", "reset"], forgot: ["password", "reset"],
+  send: ["upload"], submit: ["upload"], add: ["upload", "new"], attach: ["upload"],
+  update: ["version"], replace: ["version"], fix: ["version", "change"], wrong: ["version", "rename"], correct: ["version"],
+  permit: ["certificate", "expire"], certificate: ["permit"], expire: ["permit"], expiry: ["permit"], license: ["permit"], mayor: ["permit"],
+  contact: ["directory"], agency: ["directory", "logbook"], supplier: ["directory"], customer: ["directory"], phonebook: ["directory"],
+  backup: ["back"], save: ["backup", "download"], download: ["download"],
+  bid: ["philgeps", "bid"], philgeps: ["bid", "philgeps"], notice: ["bid", "philgeps"], procurement: ["logbook"], status: ["status"],
+  find: ["search", "find"], search: ["find"], month: ["month"], file: ["file", "upload"],
+};
+const botStem = (w) => w.replace(/(ings?|ed|es|s|y|e)$/, "") || w;
+function botTokens(text) {
+  return (text.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length > 1 && !BOT_STOP.has(w)).map(botStem);
+}
+const stripHtml = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d.textContent || ""; };
+
+// Extra words people may use for each Guide topic.
+const BOT_KEYS = {
+  "start-admin": "start begin first setup new", "start-emp": "start begin first new sign in change my password my account",
+  upload: "upload send add submit put attach", version: "rename name change wrong long tidy replace fix update correct new version",
+  status: "status mean approved submitted reviewed needs changes", arrange: "sort order drag move reorder arrange",
+  subfolders: "subfolder inside folder province school", find: "find search look locate where",
+  review: "check approve review download delete remove open preview", logbook: "record add entry logbook new edit",
+  import: "import excel xlsx csv tab tabs sheet read automatic fill drop", bids: "bid philgeps notice deadline closing opening",
+  money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
+  permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
+  phone: "phone app install notification alert iphone android mobile", backup: "backup save download everything zip",
+};
+
+// Answers that the Guide doesn't cover, for this login.
+function botExtras() {
+  const admin = state.view === "admin";
+  const out = [
+    { title: "What is this website?", keys: "what website portal about purpose", html: `<p>This is the ${esc(COMPANY_NAME)} portal. ${admin ? "Employees upload their files here and you see everything in one place: files by month and folder, the Agency logbook, the Directory, permits and logins." : `You upload your work files here (Excel, PDF, pictures) so the office has them in one place, sorted by month and folder.${hasLogbook() ? " You can also use the Agency logbook." : ""}`}</p>` },
+    { title: "Website address", keys: "address link url open website site where", html: `<p>Open <span class="mono">ethann16.github.io/employee-portal</span> in any browser, or use the phone app.</p>`, go: "app" },
+  ];
+  if (!hasLogbook()) out.push({ title: "The Agency logbook", keys: "logbook bid philgep invoice procurement money owe paid balanc import agency", html: `<p>The Agency logbook (bids, invoices and payments) is private. Only the administrator and logins given logbook access can open it. If you need it, ask your administrator.</p>` });
+  if (!admin) out.push({ title: "Things only the administrator does", keys: "create login new account add user employee backup approve review delete someone else other employee see all files", html: `<p>Creating logins, approving or reviewing files, seeing other people's files and downloading backups are done by the administrator. Ask them if you need one of these.</p>` });
+  return out;
+}
+
+function botKnowledge() {
+  const items = [];
+  for (const g of visibleGuide()) {
+    if (g.id === "faq") {
+      const d = document.createElement("div"); d.innerHTML = g.body;
+      d.querySelectorAll("dt").forEach((dt) => { const dd = dt.nextElementSibling; if (dd) items.push({ title: dt.textContent, html: `<p>${dd.innerHTML}</p>`, go: null }); });
+    } else items.push({ title: g.title, keys: BOT_KEYS[g.id], html: g.body, go: g.go });
+  }
+  items.push(...botExtras());
+  return items.map((it) => ({ ...it, tTitle: new Set(botTokens(it.title)), tKeys: new Set(botTokens(it.keys || "")), tBody: botTokens(stripHtml(it.html)) }));
+}
+
+function botAnswer(q) {
+  q = q.toLowerCase().replace(/\bback\s+up\b/g, "backup").replace(/\b(log|sign)\s+in\b/g, "login").replace(/\bsub\s+folders?\b/g, "subfolder").replace(/\bphil\s*geps\b/g, "philgeps");
+  const raw = botTokens(q);
+  if (!raw.length) return null;
+  const words = new Set(raw);
+  q.toLowerCase().match(/[a-z0-9]+/g)?.forEach((w) => (BOT_SYN[w] || BOT_SYN[botStem(w)] || []).forEach((x) => words.add(botStem(x))));
+  const scored = botKnowledge().map((it) => {
+    let sc = 0;
+    for (const w of words) {
+      const main = raw.includes(w) ? 1 : 0.5;
+      if (it.tTitle.has(w)) sc += 4 * main;
+      if (it.tKeys.has(w)) sc += 4 * main;
+      sc += Math.min(3, it.tBody.filter((b) => b === w).length) * main;
+    }
+    return { it, sc };
+  }).sort((a, b) => b.sc - a.sc);
+  if (!scored.length || scored[0].sc < 3) return null;
+  const best = scored[0];
+  const more = scored.slice(1, 4).filter((x) => x.sc >= Math.max(3, best.sc * 0.5)).slice(0, 2).map((x) => x.it);
+  return { best: best.it, more };
+}
+
+function botStarters() {
+  const admin = state.view === "admin";
+  const list = admin
+    ? ["How do I create a login?", "How do I back up everything?", "How do I import an Excel file?", "How do I track a PhilGEPS bid?"]
+    : ["How do I upload a file?", "How do I rename a file?", "I forgot my password", "Put the app on my phone"];
+  if (!admin && hasLogbook()) list.splice(2, 0, "How do I import into the logbook?");
+  return list;
+}
+
+let botLog = [];
+function mountHelpBot() {
+  const shell = $("#shell");
+  if (!shell || $("#bot-fab")) return;
+  const role = state.view === "admin" ? "admin" : "employee";
+  document.body.classList.add("has-bot");
+  shell.insertAdjacentHTML("beforeend", `
+    <button class="bot-fab" id="bot-fab" aria-label="Help assistant" aria-expanded="false" aria-controls="bot-panel">${icon("chat")}</button>
+    <section class="bot-panel" id="bot-panel" role="dialog" aria-label="Help assistant" hidden>
+      <header class="bot-head">
+        <div class="bot-avatar">${icon("chat")}</div>
+        <div><b>Help assistant</b><span>Questions about this website</span></div>
+        <button class="icon-btn" id="bot-close" aria-label="Close">${icon("x")}</button>
+      </header>
+      <div class="bot-msgs guide ${role}" id="bot-msgs" aria-live="polite"></div>
+      <form class="bot-form" id="bot-form">
+        <input class="input" id="bot-q" placeholder="Type a question…" autocomplete="off" maxlength="300">
+        <button class="btn primary" aria-label="Send">${icon("send")}</button>
+      </form>
+    </section>`);
+  const fab = $("#bot-fab"), panel = $("#bot-panel"), msgs = $("#bot-msgs"), q = $("#bot-q");
+  const first = (state.profile?.full_name || "").split(" ")[0];
+  const chips = (list) => `<div class="bot-chips">${list.map((t) => `<button type="button" class="bot-chip" data-ask="${esc(t)}">${esc(t)}</button>`).join("")}</div>`;
+  const push = (html) => { botLog.push(html); msgs.insertAdjacentHTML("beforeend", html); msgs.scrollTop = msgs.scrollHeight; };
+  const say = (inner) => push(`<div class="bot-msg bot">${inner}</div>`);
+  const answerHtml = (it) => `<div class="bot-ans"><b class="bot-ans-title">${esc(it.title)}</b>${it.html}${it.go && GUIDE_GO_LABEL[it.go] ? `<button type="button" class="btn sm" data-bot-go="${it.go}">${esc(GUIDE_GO_LABEL[it.go])} →</button>` : ""}</div>`;
+  const ask = (text) => {
+    text = text.trim();
+    if (!text) return;
+    push(`<div class="bot-msg me">${esc(text)}</div>`);
+    const t = text.toLowerCase();
+    if (/^(hi|hello|hey|good (morning|afternoon|evening)|kumusta|musta)\b/.test(t) && botTokens(text).length <= 2) return say(`<p>Hi${first ? ` ${esc(first)}` : ""}! What would you like to know about the portal?</p>${chips(botStarters())}`);
+    if (/^(thanks|thank you|ty|salamat|ok|okay|great|nice|cool)\b/.test(t) && botTokens(text).length <= 3) return say(`<p>You're welcome! Ask me anything else about the portal.</p>`);
+    const a = botAnswer(text);
+    if (!a) return say(`<p>Sorry, I couldn't find an answer to that. Try other words, or pick one of these. For anything else, ask your administrator.</p>${chips(botStarters())}`);
+    say(`${answerHtml(a.best)}${a.more.length ? `<p class="muted small">Related:</p>${chips(a.more.map((m) => m.title))}` : ""}`);
+  };
+  if (botLog.length) msgs.innerHTML = botLog.join("");
+  else say(`<p>Hi${first ? ` ${esc(first)}` : ""}! I can help you use this website. Ask a question, or tap one below.</p>${chips(botStarters())}`);
+  const open = (on) => {
+    panel.hidden = !on; fab.setAttribute("aria-expanded", String(on)); fab.classList.toggle("open", on);
+    if (on) { msgs.scrollTop = msgs.scrollHeight; if (matchMedia("(pointer: fine)").matches) q.focus(); }
+  };
+  fab.addEventListener("click", () => open(panel.hidden));
+  $("#bot-close").addEventListener("click", () => { open(false); fab.focus(); });
+  panel.addEventListener("keydown", (e) => { if (e.key === "Escape") { open(false); fab.focus(); } });
+  $("#bot-form").addEventListener("submit", (e) => { e.preventDefault(); const v = q.value; q.value = ""; ask(v); });
+  msgs.addEventListener("click", (e) => {
+    const c = e.target.closest("[data-ask]");
+    if (c) return ask(c.dataset.ask);
+    const g = e.target.closest("[data-bot-go]");
+    if (g) { if (innerWidth <= 720) open(false); guideGo(g.dataset.botGo); }
   });
 }
 
