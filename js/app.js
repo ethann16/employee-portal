@@ -2071,6 +2071,7 @@ function renderLogbookPanel(body) {
   $("#lb-export").addEventListener("click", exportLogbookCsv);
   $("#lb-import").addEventListener("click", openImportDialog);
   $("#lb-table").addEventListener("click", onLogbookAction);
+  $("#lb-table").addEventListener("change", onLogbookStatusChange);
   updateLogbook();
 }
 
@@ -2156,7 +2157,7 @@ function updateLogbook() {
       <td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>
       <td class="nowrap">${dueHtml(e)}${bidDatesHtml(e)}</td>
       <td class="num nowrap">${esc(money(e.bid_price))}${e.abc ? `<div class="small faint">ABC ${esc(money(e.abc))}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>
-      <td><span class="badge lbs-${slug(e.status)}">${esc(e.status)}</span></td>
+      <td><select class="badge status-pill lbs-${slug(e.status)}" data-lb-status="${e.id}" aria-label="Status" title="Click to change the status">${(LB_STATUSES.includes(e.status) ? LB_STATUSES : [e.status, ...LB_STATUSES]).map((st) => `<option ${st === e.status ? "selected" : ""}>${esc(st)}</option>`).join("")}</select></td>
       ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
@@ -2165,6 +2166,23 @@ function updateLogbook() {
         <button class="icon-btn" data-lb="copy" data-id="${e.id}" title="Duplicate as a new entry">${icon("plus")}</button>
         ${admin ? `<button class="icon-btn danger" data-lb="delete" data-id="${e.id}" title="Delete">${icon("trash")}</button>` : ""}
       </td></tr>`; }).join("")}</tbody></table>`;
+}
+
+// Change an entry's status straight from the table (click the coloured status).
+async function onLogbookStatusChange(e) {
+  const sel = e.target.closest("[data-lb-status]");
+  if (!sel) return;
+  const entry = state.logbook.find((x) => x.id === sel.dataset.lbStatus);
+  if (!entry) return;
+  const status = sel.value, before = entry.status;
+  sel.className = `badge status-pill lbs-${slug(status)}`;
+  sel.disabled = true;
+  const { error } = await sb.from("logbook_entries").update({ status }).eq("id", entry.id);
+  sel.disabled = false;
+  if (error) { sel.value = before; sel.className = `badge status-pill lbs-${slug(before)}`; return toast(error.message, "error"); }
+  entry.status = status;
+  toast(`Status changed to ${status}`, "success");
+  updateLogbook();
 }
 
 // Suggestions for the text boxes, from the directory and earlier entries.
