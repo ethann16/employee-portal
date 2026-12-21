@@ -55,8 +55,8 @@ const state = {
   contacts: [],
   permits: [],
   view: null,
-  tab: "months",
-  empTab: "files",
+  tab: "home",
+  empTab: "home",
   myMonth: "",
   monthNav: { year: new Date().getFullYear(), month: null, category: null, sub: "" },
   subfolders: [],
@@ -123,6 +123,9 @@ const fileIcon = (ext) => `<div class="file-icon ft-${fileKind(ext)}">${esc(ext 
 const badge = (key, label) => `<span class="badge b-${esc(key)}">${esc(label)}</span>`;
 
 const ICONS = {
+  home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  alert: '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4"/><path d="M12 17v.01"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m17 6 2 2"/><path d="m15 8 2 2"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/>',
@@ -830,17 +833,13 @@ function openMoveDialog(doc) {
 // ---------------------------------------------------------------------
 function renderEmployee() {
   state.view = "employee";
-  appEl.innerHTML = `${topbar()}
-  <main class="page">
-    <div class="page-head"><div><h1>Hi, ${esc((state.profile.full_name || "").split(" ")[0] || "there")}</h1><p>Upload your files for the month, record entries in the agency logbook, or look up a contact in the directory.</p></div></div>
-    <nav class="tabs" id="emp-tabs"></nav>
-    <div id="emp-body"></div>
-    <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
-  </main>`;
+  appEl.innerHTML = shellHtml("emp-tabs", "emp-body");
   bindTopbar();
+  bindShell();
   $("#emp-tabs").addEventListener("click", (e) => {
+    if (e.target.closest("[data-more]")) return openMoreSheet();
     const b = e.target.closest("[data-tab]");
-    if (b && b.dataset.tab !== state.empTab) { state.empTab = b.dataset.tab; renderEmployeeTab(); }
+    if (b && b.dataset.tab !== state.empTab) goSection(b.dataset.tab);
   });
   const pickerV = $("#picker-version");
   pickerV.addEventListener("change", () => {
@@ -854,13 +853,23 @@ function renderEmployee() {
 }
 
 function renderEmployeeTabs() {
-  const tab = (k, ic, l, short, n) => `<button class="tab ${state.empTab === k ? "active" : ""}" data-tab="${k}">${icon(ic)}<span class="tab-label" data-short="${short}">${l}</span>${n == null ? "" : ` <span class="count">${n}</span>`}</button>`;
-  $("#emp-tabs").innerHTML = tab("files", "upload", "My files", "Files", myDocs().length) + tab("months", "calendar", "Months", "Months", null) + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length) + tab("directory", "contacts", "Directory", "Directory", state.contacts.length) + tab("permits", "shield", "Permits", "Permits", state.permits.length) + tab("guide", "help", "Guide", "Guide", null);
+  const t = state.empTab;
+  $("#emp-tabs").innerHTML = navItem("home", t === "home")
+    + navGroup("Files")
+    + navItem("files", t === "files", myDocs().length) + navItem("months", t === "months")
+    + navGroup("Business")
+    + navItem("logbook", t === "logbook", state.logbook.length)
+    + navItem("directory", t === "directory", state.contacts.length, false, "secondary") + navItem("permits", t === "permits", null, false, "secondary")
+    + navGroup("Help")
+    + navItem("guide", t === "guide", null, false, "secondary")
+    + `<button class="tab more-tab ${["directory", "permits", "guide"].includes(t) ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span></button>`;
 }
 
 function renderEmployeeTab() {
   renderEmployeeTabs();
+  setPageHead(state.empTab);
   const body = $("#emp-body");
+  if (state.empTab === "home") return renderHomePanel(body);
   if (state.empTab === "logbook") return renderLogbookPanel(body);
   if (state.empTab === "directory") return renderDirectoryPanel(body);
   if (state.empTab === "permits") return renderPermitsPanel(body);
@@ -906,6 +915,7 @@ function renderMyFilesPanel(body) {
 function updateEmployee() {
   if (!$("#emp-tabs")) return;
   renderEmployeeTabs();
+  if (state.empTab === "home") return updateHome();
   if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else if (state.empTab === "months") updateMonths(); else if (state.empTab !== "guide") updateEmployeeFiles();
 }
 
@@ -1047,23 +1057,93 @@ function updateEmployeeFiles() {
 // ---------------------------------------------------------------------
 // Admin dashboard
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// App shell: left sidebar (computer and tablet), bottom bar (phone)
+// ---------------------------------------------------------------------
+const SECTIONS = {
+  home: { icon: "home", label: "Home", short: "Home", title: "Home", desc: "Today at a glance: what needs attention, key numbers and shortcuts." },
+  months: { icon: "calendar", label: "Months", short: "Months", title: "Months", desc: "Browse files by month, then by folder and subfolder." },
+  all: { icon: "files", label: "All files", short: "Files", title: "All files", desc: "Search and filter every file your team has uploaded." },
+  mine: { icon: "upload", label: "Upload & my files", short: "Upload", title: "Upload & my files", desc: "Send your own files and see everything you've uploaded." },
+  files: { icon: "upload", label: "Upload & my files", short: "My files", title: "Upload & my files", desc: "Send your files and see everything you've uploaded." },
+  logbook: { icon: "book", label: "Agency logbook", short: "Logbook", title: "Agency logbook", desc: "Record collections, purchases, bids, deliveries and invoices." },
+  directory: { icon: "contacts", label: "Directory", short: "Directory", title: "Directory", desc: "Agencies, schools, suppliers and customers with their contact details." },
+  permits: { icon: "shield", label: "Permits & certificates", short: "Permits", title: "Permits & certificates", desc: "Eligibility documents and when they expire." },
+  employees: { icon: "users", label: "Employees & logins", short: "Employees", title: "Employees & logins", desc: "Create logins, reset passwords and choose who has access." },
+  trash: { icon: "trash", label: "Trash", short: "Trash", title: "Trash", desc: "Deleted files. Restore them, or delete them forever." },
+  guide: { icon: "help", label: "Guide", short: "Guide", title: "Guide", desc: "Step-by-step help for every part of the portal." },
+};
+const sidebarCollapsed = () => { const v = localStorage.getItem("imes-sidebar"); return v ? v === "collapsed" : innerWidth < 1100; };
+
+function shellHtml(navId, bodyId) {
+  return `<div class="app-shell ${sidebarCollapsed() ? "collapsed" : ""}" id="shell">
+    <aside class="sidebar" aria-label="Main menu">
+      <div class="sb-brand"><div class="brand-logo"><img src="icons/icon-192.png" alt=""></div><span class="sb-name">${esc(COMPANY_NAME)}</span></div>
+      <nav class="tabs" id="${navId}"></nav>
+      <div class="sb-foot">
+        ${state.view === "admin" ? `<button class="sb-item" id="sb-backup" title="Download a backup of every file and list">${icon("download")}<span class="sb-label">Download a backup</span></button>` : ""}
+        <button class="sb-item" id="sb-app" title="Install the phone app and turn on alerts">${icon("bell")}<span class="sb-label">Phone app and alerts</span></button>
+        <button class="sb-item" id="sb-collapse" title="Collapse or expand the menu">${icon("sidebar")}<span class="sb-label">Collapse menu</span></button>
+      </div>
+    </aside>
+    <div class="main-col">
+      ${topbar()}
+      <main class="page">
+        <div class="page-head" id="page-head"></div>
+        <div id="${bodyId}"></div>
+        <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
+      </main>
+    </div>
+  </div>`;
+}
+
+function bindShell() {
+  $("#sb-app").addEventListener("click", () => openAppDialog());
+  $("#sb-backup")?.addEventListener("click", () => downloadBackup());
+  $("#sb-collapse").addEventListener("click", () => {
+    const sh = $("#shell");
+    sh.classList.toggle("collapsed");
+    localStorage.setItem("imes-sidebar", sh.classList.contains("collapsed") ? "collapsed" : "open");
+  });
+}
+
+// One navigation button. Groups get a small heading on the sidebar.
+function navItem(key, active, count = null, alert = false, extra = "") {
+  const sec = SECTIONS[key];
+  return `<button class="tab ${extra} ${active ? "active" : ""}" data-tab="${key}" title="${esc(sec.label)}: ${esc(sec.desc)}" ${active ? 'aria-current="page"' : ""}>${icon(sec.icon)}<span class="tab-label" data-short="${sec.short}">${sec.label}</span>${count == null ? "" : `<span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
+}
+const navGroup = (label) => `<div class="nav-group">${label}</div>`;
+
+function setPageHead(key) {
+  const sec = SECTIONS[key];
+  const el = $("#page-head");
+  if (!el || !sec) return;
+  const first = (state.profile.full_name || "").split(" ")[0];
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  el.innerHTML = key === "home"
+    ? `<div><h1>${hello}${first ? `, ${esc(first)}` : ""}</h1><p>${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })} · ${esc(sec.desc)}</p></div>`
+    : `<div><div class="eyebrow">${icon(sec.icon)} ${esc(COMPANY_NAME)}</div><h1>${esc(sec.title)}</h1><p>${esc(sec.desc)}</p></div>`;
+  document.title = key === "home" ? COMPANY_NAME : `${sec.title} · ${COMPANY_NAME}`;
+}
+
+function goSection(key) {
+  if (state.view === "admin") { state.tab = key === "files" ? "mine" : key; renderAdminTab(); }
+  else { state.empTab = key; renderEmployeeTab(); }
+  window.scrollTo(0, 0);
+}
+
 function renderAdmin() {
   state.view = "admin";
   const want = new URLSearchParams(location.search).get("tab");
   if (want) {
     if (want === "receivables" || want === "bids") { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: want === "bids" ? "bids" : "receivable" }); state.tab = "logbook"; }
-    else if (["months", "all", "mine", "logbook", "directory", "permits", "employees", "trash", "guide"].includes(want)) state.tab = want;
+    else if (["home", "months", "all", "mine", "logbook", "directory", "permits", "employees", "trash", "guide"].includes(want)) state.tab = want;
     history.replaceState(null, "", location.pathname);
   }
-  appEl.innerHTML = `${topbar()}
-  <main class="page">
-    <div class="page-head"><div><h1>Administrator dashboard</h1><p>Every employee submission in one place, organized by month. New uploads appear automatically.</p></div></div>
-    <div class="stats" id="stats"></div>
-    <nav class="tabs" id="tabs"></nav>
-    <div id="tab-body"></div>
-    <input type="file" id="picker-version" hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
-  </main>`;
+  appEl.innerHTML = shellHtml("tabs", "tab-body");
   bindTopbar();
+  bindShell();
   const pickerV = $("#picker-version");
   pickerV.addEventListener("change", () => {
     const docId = pickerV.dataset.doc;
@@ -1072,23 +1152,17 @@ function renderAdmin() {
     if (state.tab !== "mine") { state.tab = "mine"; renderAdminTab(); }
     addToQueue(files, docId);
   });
-  $("#stats").addEventListener("click", (e) => {
-    if (e.target.closest("[data-backup]")) return downloadBackup();
-    if (!e.target.closest("[data-goto-receivables]")) return;
-    Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" });
-    state.tab = "logbook"; renderAdminTab();
-  });
   $("#tabs").addEventListener("click", (e) => {
     if (e.target.closest("[data-more]")) return openMoreSheet();
     const b = e.target.closest("[data-tab]");
-    if (b && b.dataset.tab !== state.tab) { state.tab = b.dataset.tab; renderAdminTab(); }
+    if (b && b.dataset.tab !== state.tab) goSection(b.dataset.tab);
   });
   renderAdminTab();
 }
 
 function updateAdmin() {
-  renderStats();
   renderTabs();
+  if (state.tab === "home") return updateHome();
   if (state.tab === "months") updateMonths();
   else if (state.tab === "all") { renderEmployeeFilterOptions(); renderSubmissionsTable(); }
   else if (state.tab === "logbook") updateLogbook();
@@ -1108,6 +1182,7 @@ function renderStats() {
   const used = state.docs.reduce((n, d) => n + d.versions.reduce((m, v) => m + (v.size_bytes || 0), 0), 0);
   const pct = Math.min(100, (used / FREE_STORAGE) * 100);
   const pending = state.profiles.filter((p) => p.status === "pending").length;
+  if (!$("#stats")) return;
   $("#stats").innerHTML = `
     <div class="card stat"><div class="label">Documents in ${MONTH_NAMES[new Date().getMonth()]}</div><div class="value">${thisMonth}</div><div class="sub">${active.length} documents in total</div></div>
     <div class="card stat"><div class="label">Uploads today</div><div class="value">${uploadsToday}</div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</div></div>
@@ -1120,27 +1195,37 @@ function renderTabs() {
   const pending = state.profiles.filter((p) => p.status === "pending").length;
   const trash = state.docs.filter((d) => d.deleted_at).length;
   const active = state.docs.filter((d) => !d.deleted_at).length;
-  const tab = (key, ic, label, short, count, alert = false, extra = "") => `<button class="tab ${extra} ${state.tab === key ? "active" : ""}" data-tab="${key}">${icon(ic)}<span class="tab-label" data-short="${short}">${label}</span>${count === null ? "" : ` <span class="count ${alert ? "alert" : ""}">${count}</span>`}</button>`;
-  const secondaryActive = ["directory", "permits", "employees", "trash", "guide"].includes(state.tab);
-  $("#tabs").innerHTML = tab("months", "calendar", "Months", "Months", null) + tab("all", "files", "All files", "All files", active) + tab("mine", "upload", "My files", "Upload", myDocs().length)
-    + tab("logbook", "book", "Agency logbook", "Logbook", state.logbook.length)
-    + tab("directory", "contacts", "Directory", "Directory", state.contacts.length, false, "secondary") + tab("permits", "shield", "Permits", "Permits", state.permits.length, permitAlerts() > 0, "secondary") + tab("employees", "users", "Employees", "Employees", state.profiles.length, pending > 0, "secondary") + tab("trash", "trash", "Trash", "Trash", trash, false, "secondary") + tab("guide", "help", "Guide", "Guide", null, false, "secondary")
-    + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${pending + permitAlerts() ? `<span class="count alert">${pending + permitAlerts()}</span>` : ""}</button>`;
+  const t = state.tab;
+  const secondaryActive = ["directory", "permits", "employees", "trash", "guide"].includes(t);
+  const alerts = pending + permitAlerts();
+  $("#tabs").innerHTML = navItem("home", t === "home")
+    + navGroup("Files")
+    + navItem("months", t === "months") + navItem("all", t === "all", active) + navItem("mine", t === "mine", myDocs().length)
+    + navGroup("Business")
+    + navItem("logbook", t === "logbook", state.logbook.length)
+    + navItem("directory", t === "directory", state.contacts.length, false, "secondary") + navItem("permits", t === "permits", permitAlerts() || null, permitAlerts() > 0, "secondary")
+    + navGroup("Administration")
+    + navItem("employees", t === "employees", pending || null, pending > 0, "secondary") + navItem("trash", t === "trash", trash || null, false, "secondary")
+    + navGroup("Help")
+    + navItem("guide", t === "guide", null, false, "secondary")
+    + `<button class="tab more-tab ${secondaryActive ? "active" : ""}" data-more>${icon("more")}<span class="tab-label" data-short="More">More</span>${alerts ? `<span class="count alert">${alerts}</span>` : ""}</button>`;
 }
 
 function openMoreSheet() {
+  const admin = state.view === "admin";
   const pending = state.profiles.filter((p) => p.status === "pending").length;
-  const item = (key, ic, label, sub) => `<button class="sheet-item ${state.tab === key ? "active" : ""}" data-go="${key}">${icon(ic)}<div><div class="sheet-title">${label}</div><div class="small muted">${sub}</div></div></button>`;
+  const cur = admin ? state.tab : state.empTab;
+  const item = (key, sub) => `<button class="sheet-item ${cur === key ? "active" : ""}" data-go="${key}">${icon(SECTIONS[key].icon)}<div><div class="sheet-title">${SECTIONS[key].label}</div><div class="small muted">${sub}</div></div></button>`;
   const m = openModal(`
     <div class="modal-head"><h2>More</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
     <div class="modal-body sheet-list">
-      ${item("directory", "contacts", "Directory", `${state.contacts.length} agencies, schools and suppliers`)}
-      ${item("permits", "shield", "Permits and certificates", permitAlerts() ? `${permitAlerts()} expired or expiring within 30 days` : `${state.permits.length} tracked`)}
-      ${item("employees", "users", "Employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people`)}
-      ${item("trash", "trash", "Trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`)}
-      ${item("guide", "help", "Guide", "How to use the portal, step by step")}
-      <button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>
-      <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app and turn on notifications</div></div></button>
+      ${item("directory", `${state.contacts.length} agencies, schools and suppliers`)}
+      ${item("permits", permitAlerts() ? `${permitAlerts()} expired or expiring within 30 days` : `${state.permits.length} tracked`)}
+      ${admin ? item("employees", pending ? `${pending} waiting for approval` : `${state.profiles.length} people · create logins here`) : ""}
+      ${admin ? item("trash", `${state.docs.filter((d) => d.deleted_at).length} deleted documents`) : ""}
+      ${item("guide", "How to use the portal, step by step")}
+      ${admin ? `<button class="sheet-item" data-go="backup">${icon("download")}<div><div class="sheet-title">Download a backup</div><div class="small muted">${backupAge()}</div></div></button>` : ""}
+      <button class="sheet-item" data-go="app">${icon("bell")}<div><div class="sheet-title">Phone app and alerts</div><div class="small muted">Install the app${admin ? " and turn on notifications" : ""}</div></div></button>
     </div>`);
   m.el.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]");
@@ -1148,14 +1233,15 @@ function openMoreSheet() {
     m.close();
     if (b.dataset.go === "app") return openAppDialog();
     if (b.dataset.go === "backup") return downloadBackup();
-    state.tab = b.dataset.go; renderAdminTab(); window.scrollTo(0, 0);
+    goSection(b.dataset.go);
   });
 }
 
 function renderAdminTab() {
-  renderStats();
   renderTabs();
+  setPageHead(state.tab);
   const body = $("#tab-body");
+  if (state.tab === "home") return renderHomePanel(body);
   if (state.tab === "months") return renderMonthsPanel(body);
   if (state.tab === "logbook") return renderLogbookPanel(body);
   if (state.tab === "directory") return renderDirectoryPanel(body);
@@ -1257,6 +1343,96 @@ function printMonthSummary() {
   const css = [...document.styleSheets].map((ss) => { try { return [...ss.cssRules].map((r) => r.cssText).join("\n"); } catch { return ""; } }).join("\n");
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(COMPANY_NAME)} month-end summary</title><style>${css} body{background:#fff;padding:24px} .ms-head .btn{display:none}</style></head><body><h2>${esc(COMPANY_NAME)}</h2>${sec.outerHTML}</body></html>`);
   w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+}
+
+
+// ---------- Home ----------
+function renderHomePanel(body) {
+  const admin = state.view === "admin";
+  body.innerHTML = `<div class="stack home">
+    ${admin ? `<div class="stats" id="stats"></div>` : ""}
+    <div class="home-grid">
+      <section class="card"><div class="card-head"><h2>${icon("alert")} Needs attention</h2></div><div class="attn" id="home-attn"></div></section>
+      <section class="card"><div class="card-head"><h2>${icon("plus")} Quick actions</h2></div><div class="quick" id="home-quick"></div></section>
+    </div>
+    <section class="card"><div class="card-head"><h2>${icon("clock")} ${admin ? "Latest uploads" : "My latest uploads"}</h2><button class="btn sm" data-home-go="${admin ? "all" : "files"}">See all ${icon("chevron")}</button></div><div id="home-recent"></div></section>
+  </div>`;
+  $(".home", body).addEventListener("click", onHomeClick);
+  updateHome();
+}
+
+function homeAttention() {
+  const admin = state.view === "admin";
+  const items = [];
+  const add = (tone, ic, text, go, label) => items.push({ tone, ic, text, go, label });
+  if (admin) {
+    const pending = state.profiles.filter((p) => p.status === "pending").length;
+    if (pending) add("warn", "users", `<b>${pending}</b> ${pending === 1 ? "person is" : "people are"} waiting for approval`, "employees", "Review");
+    const toReview = state.docs.filter((d) => !d.deleted_at && d.status === "submitted").length;
+    if (toReview) add("info", "files", `<b>${toReview}</b> file${toReview === 1 ? "" : "s"} not reviewed yet`, "review", "Open");
+  } else {
+    const fix = myDocs().filter((d) => d.status === "needs_changes").length;
+    if (fix) add("warn", "edit", `<b>${fix}</b> of your files need${fix === 1 ? "s" : ""} changes`, "files", "Fix");
+  }
+  const overdue = state.logbook.filter((e) => isReceivable(e) && isOverdue(e));
+  if (overdue.length) add("bad", "csv", `<b>${overdue.length}</b> overdue unpaid invoice${overdue.length === 1 ? "" : "s"} · ${money(overdue.reduce((t, e) => t + balanceOf(e), 0))}`, "receivable", "See");
+  const soon = state.logbook.filter((e) => isOpenBid(e) && nextBidDate(e) && new Date(nextBidDate(e).at) - Date.now() < 7 * 86400e3);
+  if (soon.length) add("info", "clock", `<b>${soon.length}</b> bid${soon.length === 1 ? " has a date" : "s have dates"} in the next 7 days`, "bids", "See");
+  const pa = permitAlerts();
+  if (pa) add("warn", "shield", `<b>${pa}</b> permit${pa === 1 ? " is" : "s are"} expired or expiring within 30 days`, "permits", "Check");
+  if (admin) {
+    const t = localStorage.getItem(BACKUP_KEY);
+    if (!t || Date.now() - +t > 7 * 86400e3) add("info", "download", t ? "Last backup was over a week ago" : "No backup downloaded on this device yet", "backup", "Back up");
+  }
+  return items;
+}
+
+function updateHome() {
+  const admin = state.view === "admin";
+  if (admin) renderStats();
+  const attn = $("#home-attn");
+  if (!attn) return;
+  const items = homeAttention();
+  attn.innerHTML = items.length
+    ? items.map((x) => `<div class="attn-row tone-${x.tone}"><span class="attn-ic">${icon(x.ic)}</span><span class="attn-text">${x.text}</span><button class="btn sm" data-home-go="${x.go}">${esc(x.label)}</button></div>`).join("")
+    : `<div class="attn-empty">${icon("check")}<div><b>All caught up.</b><div class="small muted">Nothing needs your attention right now.</div></div></div>`;
+  const q = (go, ic, title, sub, primary = false) => `<button class="quick-btn ${primary ? "primary" : ""}" data-home-go="${go}">${icon(ic)}<span><b>${title}</b><small>${sub}</small></span></button>`;
+  $("#home-quick").innerHTML = [
+    q("upload", "upload", "Upload files", "Send Excel, PDF or photos", true),
+    q("new-entry", "book", "New logbook entry", "Collection, purchase, bid…"),
+    q("import", "csv", "Import into logbook", "From Excel or a PhilGEPS notice"),
+    admin ? q("new-login", "key", "Create a login", "For a new person or role") : q("months", "calendar", "Browse by month", "Your files by month and folder"),
+    admin ? q("bids", "clock", "Open bids", "Upcoming PhilGEPS dates") : q("guide", "help", "How to use the portal", "Step-by-step guide"),
+    admin ? q("backup", "download", "Download a backup", backupAge().replace(" on this device", "")) : "",
+  ].join("");
+  const recent = state.docs.filter((d) => !d.deleted_at && d.latest && (admin || d.owner_id === state.profile.id))
+    .sort((a, b) => new Date(b.latest.uploaded_at) - new Date(a.latest.uploaded_at)).slice(0, 6);
+  $("#home-recent").innerHTML = recent.length
+    ? `<div class="recent">${recent.map((d) => `<div class="recent-row">
+        ${fileIcon(d.latest.file_ext)}
+        <div class="recent-main"><div class="title">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(relTime(d.latest.uploaded_at))}</div></div>
+        ${badge(d.status, STATUSES[d.status])}
+        <div class="recent-act"><button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview">${icon("eye")}</button><button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download">${icon("download")}</button></div>
+      </div>`).join("")}</div>`
+    : `<div class="empty">${icon("upload")}<div>No uploads yet. Press <b>Upload files</b> to send the first one.</div></div>`;
+}
+
+function onHomeClick(e) {
+  if (e.target.closest("[data-act]")) return onDocAction(e);
+  if (e.target.closest("[data-backup]")) return downloadBackup();
+  if (e.target.closest("[data-goto-receivables]")) { Object.assign(state.lbFilters, { month: "", type: "", status: "", view: "receivable" }); return goSection("logbook"); }
+  const b = e.target.closest("[data-home-go]");
+  if (!b) return;
+  const go = b.dataset.homeGo;
+  const logbook = (view) => { Object.assign(state.lbFilters, { month: "", type: "", status: "", view }); goSection("logbook"); };
+  if (go === "upload") { goSection("files"); return $("#picker")?.click(); }
+  if (go === "new-entry") { goSection("logbook"); return openLogbookForm(); }
+  if (go === "import") { goSection("logbook"); return openImportDialog(); }
+  if (go === "new-login") { goSection("employees"); return openLoginForm(); }
+  if (go === "backup") return downloadBackup();
+  if (go === "receivable" || go === "bids") return logbook(go);
+  if (go === "review") { Object.assign(state.filters, { status: "submitted" }); return goSection("all"); }
+  goSection(go);
 }
 
 // ---------- Month-end money summary (from the logbook) ----------
@@ -2118,10 +2294,10 @@ async function showSheetImport(m, file) {
 const GUIDE = [
   { id: "start-admin", for: "admin", ic: "flag", title: "First-time setup (do this once)", go: null, body: `
     <ol class="steps">
-      <li><b>Put the portal on your phone.</b> Open More → <b>Phone app and alerts</b> and follow the steps for your phone.</li>
+      <li><b>Put the portal on your phone.</b> Open <b>Phone app and alerts</b> (bottom of the left menu; on a phone, under More) and follow the steps for your phone.</li>
       <li><b>Turn on alerts</b> in the same place, so you hear about new uploads and new people.</li>
-      <li><b>Make logins</b> in More → <b>Employees</b> → <b>Create login</b> (for example "bookkeeper" or "pos"). Press <b>Copy</b> and send the details to the person. The website is <span class="mono">ethann16.github.io/employee-portal</span>.</li>
-      <li><b>Add your permits</b> (Mayor's permit, PhilGEPS certificate, tax clearance…) in More → <b>Permits</b> so you get reminders before they expire.</li>
+      <li><b>Make logins</b> in <b>Employees &amp; logins</b> → <b>Create login</b> (for example "bookkeeper" or "pos"). Press <b>Copy</b> and send the details to the person. The website is <span class="mono">ethann16.github.io/employee-portal</span>.</li>
+      <li><b>Add your permits</b> (Mayor's permit, PhilGEPS certificate, tax clearance…) in <b>Permits &amp; certificates</b> so you get reminders before they expire.</li>
     </ol>` },
   { id: "start-emp", for: "employee", ic: "flag", title: "Getting started", go: null, body: `
     <ol class="steps">
@@ -2172,7 +2348,7 @@ const GUIDE = [
       <li>${icon("download")} <b>Download</b> the latest version.</li>
       <li>${icon("history")} <b>Version history</b>: see and download every older version.</li>
       <li>${icon("folder")} <b>Change month or folder</b> if it was filed in the wrong place.</li>
-      <li>${icon("trash")} <b>Move to trash.</b> Nothing is lost: restore it from More → <b>Trash</b>. Only <b>Delete forever</b> there removes it for good.</li>
+      <li>${icon("trash")} <b>Move to trash.</b> Nothing is lost: restore it from <b>Trash</b>. Only <b>Delete forever</b> there removes it for good.</li>
     </ul>
     <p>Use the <b>Status</b> box to mark a file Reviewed, Approved or <b>Needs changes</b>. With Needs changes you can type a note; the employee sees it under the file.</p>` },
   { id: "logbook", for: "all", ic: "book", title: "Record something in the logbook", go: "logbook", body: `
@@ -2221,7 +2397,7 @@ const GUIDE = [
     </ul>` },
   { id: "employees", for: "admin", ic: "users", title: "Create logins and manage employees", go: "employees", body: `
     <ol class="steps">
-      <li>Open More → <b>Employees</b> → <b>Create login</b>.</li>
+      <li>Open <b>Employees &amp; logins</b> → <b>Create login</b>.</li>
       <li>Type the name to show (e.g. <i>Bookkeeper</i>). The username fills in by itself and a password is suggested.</li>
       <li>Press <b>Create login</b>, then <b>Copy</b>, and send it to the person by Messenger or Viber.</li>
       <li>Forgot password? Press <b>Reset password</b> on their row.</li>
@@ -2236,7 +2412,7 @@ const GUIDE = [
     <p class="tip">Updates install themselves. Just close and reopen the app.</p>` },
   { id: "backup", for: "admin", ic: "download", title: "Back up everything (weekly)", go: "backup", body: `
     <ol class="steps">
-      <li>Open More → <b>Download a backup</b> (or press <b>Back up</b> on the storage card).</li>
+      <li>Press <b>Download a backup</b> at the bottom of the left menu (on a phone: More) (or press <b>Back up</b> on the storage card).</li>
       <li>Press <b>Download</b>. You get one zip with every file, sorted by month and folder, plus the logbook, directory and permits as spreadsheets.</li>
       <li>Save it to Google Drive or a USB stick.</li>
     </ol>
