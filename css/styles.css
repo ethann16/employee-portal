@@ -169,7 +169,7 @@ td.actions { white-space: nowrap; text-align: right; }
 .doc-cell > div { min-width: 0; }
 .doc-cell .file { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 table.data td:has(.doc-cell) { max-width: 420px; min-width: 260px; }
-.doc-cell .file { color: var(--muted); font-size: 12.5px; word-break: break-all; }
+.doc-cell .file { color: var(--muted); font-size: 12.5px; }
 .person { display: flex; align-items: center; gap: 9px; min-width: 160px; }
 .person .avatar { width: 28px; height: 28px; font-size: 12px; }
 .person .email { color: var(--muted); font-size: 12px; }
@@ -215,7 +215,7 @@ select.status-select { height: 30px; padding: 0 8px; border-radius: 7px; border:
 .q-item .q-main { display: grid; gap: 8px; min-width: 0; }
 .q-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .q-row .input, .q-row .select { flex: 1 1 200px; }
-.q-name { font-weight: 600; word-break: break-all; }
+.q-name { font-weight: 600; overflow-wrap: anywhere; }
 .q-status { font-size: 12.5px; font-weight: 600; }
 .q-status.err { color: var(--red); }
 .q-status.ok { color: var(--brand); }
@@ -378,7 +378,9 @@ table.logbook td:nth-child(9) { min-width: 180px; }
 ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14px; }
 .topbar { padding-top: env(safe-area-inset-top); height: calc(60px + env(safe-area-inset-top)); }
 .backdrop > .modal { min-width: 0; }
-.modal-body { overflow-wrap: anywhere; }
+.modal-body { overflow-wrap: break-word; }
+/* Tables never split words: whole words wrap to the next line */
+table.data td, table.data th { overflow-wrap: normal; word-break: normal; hyphens: manual; }
 .tabs { overflow-x: auto; scrollbar-width: none; }
 .tabs .tab { white-space: nowrap; flex: none; }
 

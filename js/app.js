@@ -107,7 +107,7 @@ function relTime(iso) {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   if (s < 86400 * 7) return `${Math.floor(s / 86400)} d ago`;
-  return fmtDate(iso, false);
+  return fmtDate(iso);
 }
 const localDay = (iso) => {
   const d = new Date(iso);
@@ -1684,7 +1684,7 @@ function updateHome() {
   $("#home-recent").innerHTML = recent.length
     ? `<div class="recent">${recent.map((d) => `<div class="recent-row">
         ${fileIcon(d.latest.file_ext)}
-        <div class="recent-main"><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(relTime(d.latest.uploaded_at))}</div></div>
+        <div class="recent-main"><div class="title" title="${esc(d.title)}">${esc(d.title)}</div><div class="small muted">${admin ? `${esc(d.owner?.full_name || "")} · ` : ""}${esc(d.category)}${d.subfolder ? ` › ${esc(subLabel(d.subfolder))}` : ""} · ${esc(fmtDate(d.latest.uploaded_at))}${Date.now() - new Date(d.latest.uploaded_at) < 7 * 86400e3 ? ` (${esc(relTime(d.latest.uploaded_at))})` : ""}</div></div>
         ${badge(d.status, STATUSES[d.status])}
         <div class="recent-act"><button class="icon-btn" data-act="preview" data-doc="${d.id}" title="Preview">${icon("eye")}</button><button class="icon-btn" data-act="download" data-doc="${d.id}" title="Download">${icon("download")}</button></div>
       </div>`).join("")}</div>`
@@ -2148,7 +2148,7 @@ function updateLogbook() {
       <th>Date</th><th>Type</th><th>Agency</th><th>School</th><th>Supplier</th><th>City</th><th>Contact no.</th><th>Reference</th><th>Description</th>
       <th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th><th>Due</th><th class="num">Bid price</th><th>Status</th>${admin ? "<th>Encoded by</th>" : ""}<th></th></tr></thead><tbody>
     ${rows.map((e) => { const bal = balanceOf(e); return `<tr class="${isOverdue(e) ? "overdue" : ""}">
-      <td class="nowrap">${esc(fmtDay(e.entry_date))}</td>
+      <td class="nowrap">${esc(fmtDay(e.entry_date))}${e.created_at ? `<div class="small faint" title="When this entry was added to the portal">Added ${esc(fmtDate(e.created_at))}</div>` : ""}</td>
       <td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span></td>
       <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.supplier)}</td><td>${esc(e.city)}</td>
       <td class="nowrap">${esc(e.contact_number)}</td><td class="nowrap">${esc(e.reference_no)}</td>
@@ -2626,7 +2626,7 @@ async function showSheetImport(m, file) {
       </tbody></table></div>` : ""}
       <div class="section-mini">Preview (first 5 of ${useful.length} entries to add)</div>
       <div class="table-wrap"><table class="data logbook"><thead><tr><th>Date</th><th>Type</th><th>Agency</th><th>Supplier</th><th>Reference</th><th>Description</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-        ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td>${esc(r.status)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
+        ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td class="nowrap"><span class="badge lbs-${slug(r.status)}">${esc(r.status)}</span></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
       </tbody></table></div>
       ${allMode ? `<p class="small muted" style="margin:12px 0 0">Columns are matched automatically on every tab, and a tab named "Collections", "Procurement", "Bids"… sets the type of its rows. To check or change the column matches of one tab, pick that tab in <b>Sheet (tab)</b>.</p>` : `<div class="section-mini">Match your columns to the logbook</div>
       <div class="imp-map">${IMPORT_FIELDS.map(([k, label]) => `<label class="field"><span>${esc(label)}</span><select class="select" data-map="${k}">${colOpts(k)}</select></label>`).join("")}</div>`}`;
