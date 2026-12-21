@@ -3222,11 +3222,21 @@ async function showSheetImport(m, file) {
 // Guide: an easy, step-by-step help page for admins and employees
 // ---------------------------------------------------------------------
 const GUIDE = [
+  { id: "navigate", for: "all", ic: "home", title: "Find your way around", go: null, body: `
+    <ul class="plain">
+      <li><b>Computer:</b> the menu on the left takes you everywhere. Hover over an icon when the menu is collapsed to see its name. <b>Collapse menu</b> at the bottom makes more room.</li>
+      <li><b>Phone:</b> use the bar at the bottom. Less-used pages (Directory, Permits<span class="admin-only">, Employees, Activity history, Trash</span>, Guide) are under <b>More</b>.</li>
+      <li><b>Home</b> shows what needs your attention and shortcuts to common jobs.</li>
+      <li><b>Months</b> → a month → a folder → a subfolder. The path at the top (for example <i>2026 / December / Schools</i>) takes you back a step.</li>
+      <li><b>Questions?</b> Tap the green chat bubble at the bottom-right and type your question, or search this Guide.</li>
+    </ul>` },
   { id: "start-admin", for: "admin", ic: "flag", title: "First-time setup (do this once)", go: null, body: `
     <ol class="steps">
       <li><b>Put the portal on your phone.</b> Open <b>Phone app and alerts</b> (bottom of the left menu; on a phone, under More) and follow the steps for your phone.</li>
       <li><b>Turn on alerts</b> in the same place, so you hear about new uploads and new people.</li>
       <li><b>Make logins</b> in <b>Employees &amp; logins</b> → <b>Create login</b> (for example "bookkeeper" or "pos"). Press <b>Copy</b> and send the details to the person. The website is <span class="mono">ethann16.github.io/employee-portal</span>.</li>
+      <li><b>Make a username login for yourself too</b> (role: Administrator), so you can sign in on your phone without Google.</li>
+      <li><b>Choose alerts</b> for each person in <b>Employees &amp; logins</b> → <b>Alerts</b> (for example overdue invoices for the Bookkeeper).</li>
       <li><b>Add your permits</b> (Mayor's permit, PhilGEPS certificate, tax clearance…) in <b>Permits &amp; certificates</b> so you get reminders before they expire.</li>
     </ol>` },
   { id: "start-emp", for: "employee", ic: "flag", title: "Getting started", go: null, body: `
@@ -3277,8 +3287,9 @@ const GUIDE = [
     <p class="tip">Subfolders show up in every month. To move a file into one, use the folder button ${icon("folder")} on the file. Admins can delete a subfolder once it's empty.</p>
     <p class="admin-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. Open it to <b>Rename</b> it, or delete it while it's empty.</p>
     <p class="emp-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. You can delete a folder you made while it's empty; ask the administrator to rename one.</p>` },
-  { id: "find", for: "admin", ic: "calendar", title: "Find a file", go: "months", body: `
-    <ol class="steps">
+  { id: "find", for: "all", ic: "calendar", title: "Find a file", go: "months", body: `
+    <p class="emp-only">Open <b>Months</b>, tap a month, then a folder. You see the files you uploaded. <b>My files</b> also lists everything you've sent, newest first.</p>
+    <ol class="steps admin-only">
       <li><b>By month:</b> open <b>Months</b>, tap a month, then a folder. Use the arrows to change the year.</li>
       <li><b>By search:</b> open <b>All files</b> and type a name, a file name or an employee. Narrow it with the Employee, Month, Folder, File type, Status and date filters.</li>
       <li>Tap a column title (Document, Uploaded…) to sort.</li>
@@ -3290,7 +3301,9 @@ const GUIDE = [
       <li>${icon("download")} <b>Download</b> the latest version.</li>
       <li>${icon("history")} <b>Version history</b>: see and download every older version.</li>
       <li>${icon("folder")} <b>Change month or folder</b> if it was filed in the wrong place.</li>
+      <li>${icon("edit")} <b>Rename</b> (or double-click the name).</li>
       <li>${icon("trash")} <b>Move to trash.</b> Nothing is lost: restore it from <b>Trash</b>. Only <b>Delete forever</b> there removes it for good.</li>
+      <li><b>Many at once:</b> tick the boxes on the left, then use the bar that appears (Download as one zip, Change status, Move to trash). The Trash has the same tick boxes for <b>Restore</b> and <b>Delete forever</b>.</li>
     </ul>
     <p>Use the <b>Status</b> box to mark a file Reviewed, Approved or <b>Needs changes</b>. With Needs changes you can type a note; the employee sees it under the file.</p>` },
   { id: "logbook", for: "all", ic: "book", title: "Record something in the logbook", go: "logbook", body: `
@@ -3301,7 +3314,13 @@ const GUIDE = [
       <li>Fill in what you know. Anything marked <span class="opt">(optional)</span> can stay empty. Agency and school names you've used before pop up as you type, with their city and number.</li>
       <li>Press <b>Add entry</b>.</li>
     </ol>
-    <p class="tip"><b>Shortcuts:</b> the ${icon("plus")} on a row copies it into a new entry, ${icon("edit")} edits it, and ${icon("check")} marks it fully paid.</p>` },
+    <p class="tip"><b>On each row:</b> click the <b>status</b> (Open, Pending, Awarded, Paid…) to change it straight away. ${icon("check")} marks it fully paid, ${icon("edit")} edits it, and ${icon("more")} has <b>Download</b>, <b>Duplicate as new entry</b><span class="admin-only"> and <b>Delete</b></span>.</p>
+    <ul class="plain">
+      <li><b>Too many columns?</b> Press <b>Columns</b> and untick the ones you don't need. Your choice is saved for your login.</li>
+      <li><b>Several entries at once:</b> tick the boxes on the left, then Change status, Download Excel<span class="admin-only"> or Delete</span>.</li>
+      <li><b>Added by</b> filter: see only what one person entered.</li>
+      <li><b>Private:</b> only administrators and logins given logbook access (like the Bookkeeper) can see the logbook.</li>
+    </ul>` },
   { id: "import", for: "all", ic: "upload", title: "Fill the logbook from a file (Import)", go: "logbook", body: `
     <p>No need to type everything. In <b>Logbook</b>, press <b>Import</b>:</p>
     <ul class="plain">
@@ -3325,7 +3344,7 @@ const GUIDE = [
       <li><b>Owed to suppliers:</b> what you still need to pay.</li>
       <li><b>Paid part of it?</b> Edit the entry and type the amount in <b>Amount paid so far</b>.</li>
       <li><b>Tax withheld:</b> government buyers usually withhold tax. Type it in <b>Tax withheld by buyer</b> so the balance is right. The total shows on the Collected card for your BIR 2307.</li>
-      <li><b>Download Excel</b> saves the list you're looking at as an Excel file (pick a Type first, e.g. Procurement, to get just those). The download arrow on a row saves that one entry.</li>
+      <li><b>Download Excel</b> saves the list you're looking at as an Excel file (pick a Type first, e.g. Procurement, to get just those). To save one entry, use ${icon("more")} → <b>Download</b> on its row.</li>
       <li><b>Month-end sales and expenses:</b> open <b>Months</b> and tap a month. The summary shows sales collected, expenses, net income and top customers and suppliers. <b>Excel</b> downloads it; the year view has a 12-month table.</li>
     </ul>` },
   { id: "directory", for: "all", ic: "contacts", title: "Save agencies, schools and suppliers", go: "directory", body: `
@@ -3345,6 +3364,10 @@ const GUIDE = [
       <li>Press <b>Create login</b>, then <b>Copy</b>, and send it to the person by Messenger or Viber.</li>
       <li>Forgot password? Press <b>Reset password</b> on their row.</li>
     </ol>
+    <ul class="plain">
+      <li><b>Give logbook access</b> lets a login (like the Bookkeeper) see and add to the Agency logbook. You can also pick <i>Employee + Agency logbook</i> when creating the login.</li>
+      <li><b>Alerts</b> chooses which phone alerts that person gets.</li>
+    </ul>
     <p>When someone leaves, press <b>Disable</b>. Their files stay. <b>Make admin</b> gives a trusted person the same access as you.</p>` },
   { id: "phone", for: "all", ic: "bell", title: "Phone app and notifications", go: "app", body: `
     <ol class="steps">
@@ -3370,6 +3393,7 @@ const GUIDE = [
       <dt>Can I upload the same file twice by mistake and lose the old one?</dt><dd>No. Nothing is ever overwritten. Use <b>New version</b> to replace a file properly.</dd>
       <dt>Which files can I upload?</dt><dd>Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT and pictures (PNG, JPG), up to 50 MB each.</dd>
       <dt>Who can see my files?</dt><dd>You and the administrators. Other employees can't.</dd>
+      <dt>Who can see the Agency logbook?</dt><dd>Only administrators and logins given logbook access (like the Bookkeeper).</dd>
       <dt>Do I need to fill in every box?</dt><dd>No. Only boxes without <span class="opt">(optional)</span> are needed.</dd>
       <dt>I forgot my password.</dt><dd>Ask the administrator to press <b>Reset password</b> for your username.</dd>
       <dt>Can I pick several files or entries at once?</dt><dd>Yes. Tick the boxes on the left (the box at the top ticks everything shown; on a computer, Shift-click ticks a whole range). A bar appears with what you can do to all of them, like <b>Download</b>, <b>Change status</b> or <b>Delete</b>.</dd>
@@ -3465,11 +3489,12 @@ const BOT_KEYS = {
   upload: "upload send add submit put attach", version: "rename name change wrong long tidy replace fix update correct new version",
   status: "status mean approved submitted reviewed needs changes", arrange: "sort order drag move reorder arrange",
   subfolders: "subfolder inside folder province school new folder extra add folder", find: "find search look locate where",
-  review: "check approve review download delete remove open preview", logbook: "record add entry logbook new edit",
+  review: "check approve review download delete remove open preview trash restore many several tick select bulk", logbook: "record add entry logbook new edit columns column hide show status duplicate tick several",
   import: "import excel xlsx csv tab tabs sheet read automatic fill drop", bids: "bid philgeps notice deadline closing opening",
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
   phone: "phone app install notification alert iphone android mobile", backup: "backup save download everything zip",
+  navigate: "find way around menu navigate where page more bottom bar sidebar home back lost help",
   activity: "history log activity who did what audit track changes sign in login deleted edited",
 };
 
