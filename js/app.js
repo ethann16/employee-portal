@@ -60,6 +60,7 @@ const state = {
   myMonth: "",
   monthNav: { year: new Date().getFullYear(), month: null, category: null, sub: "" },
   subfolders: [],
+  customFolders: [],
   prefs: {},
   prefsDb: false,
   arrange: null,
@@ -294,14 +295,16 @@ async function loadData() {
     .select("*, owner:profiles!documents_owner_id_fkey(id, full_name, email, avatar_url), versions:document_versions!document_versions_document_id_fkey(*)")
     .order("updated_at", { ascending: false });
   const isAdmin = state.profile?.role === "admin";
-  const [docsRes, profRes, lbRes, ctRes, pmRes, sfRes] = await Promise.all([
+  const [docsRes, profRes, lbRes, ctRes, pmRes, sfRes, cfRes] = await Promise.all([
     docsQ,
     isAdmin ? sb.from("profiles").select("*").order("full_name") : Promise.resolve({ data: [state.profile] }),
     hasLogbook() ? sb.from("logbook_entries").select("*").order("entry_date", { ascending: false }).limit(5000) : Promise.resolve({ data: [] }),
     sb.from("contacts").select("*").order("name").limit(5000),
     sb.from("permits").select("*").order("expires_on", { nullsFirst: false }).limit(1000),
     sb.from("subfolders").select("*").order("path").limit(5000),
+    sb.from("custom_folders").select("*").order("created_at").limit(500),
   ]);
+  if (cfRes.error) console.error(cfRes.error); else state.customFolders = cfRes.data || [];
   if (pmRes.error) console.error(pmRes.error); else state.permits = pmRes.data || [];
   if (sfRes.error) console.error(sfRes.error); else state.subfolders = sfRes.data || [];
   if (ctRes.error) console.error(ctRes.error); else state.contacts = ctRes.data || [];
@@ -333,6 +336,7 @@ function subscribeLive() {
     .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "permits" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "subfolders" }, () => scheduleRefresh())
+    .on("postgres_changes", { event: "*", schema: "public", table: "custom_folders" }, () => scheduleRefresh())
     .on("postgres_changes", { event: "*", schema: "public", table: "document_versions" }, (p) => {
       const v = p.new;
       if (p.eventType === "INSERT" && v && v.owner_id !== state.profile?.id && state.profile?.role === "admin") {
@@ -764,7 +768,9 @@ const monthLabel = (key) => { if (!key) return ""; const [y, m] = key.split("-")
 const monthShort = (key) => { if (!key) return ""; const [y, m] = key.split("-"); return `${MONTH_NAMES[+m - 1].slice(0, 3)} ${y}`; };
 const money = (n) => (n == null || n === "" ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: CURRENCY }).format(+n));
 const myDocs = () => state.docs.filter((d) => d.owner_id === state.profile?.id && !d.deleted_at);
-const allCategories = () => [...new Set([...CATEGORIES, ...state.docs.map((d) => d.category).filter(Boolean)])];
+// Built-in folders, then folders the administrator added, then "Other" last.
+const isCustomFolder = (c) => state.customFolders.some((f) => f.name === c);
+const allCategories = () => [...new Set([...CATEGORIES.filter((c) => c !== "Other"), ...state.customFolders.map((f) => f.name), ...CATEGORIES.filter((c) => c === "Other"), ...state.docs.map((d) => d.category).filter(Boolean)])];
 const catChip = (c) => `<span class="cat-chip cat-${Math.max(0, allCategories().indexOf(c)) % 12}">${esc(c || "Other")}</span>`;
 const categoryOptions = (selected) => allCategories().map((c) => `<option value="${esc(c)}" ${c === selected ? "selected" : ""}>${esc(c)}</option>`).join("");
 // Subfolders: paths inside a folder, levels separated by "/".
@@ -859,6 +865,7 @@ function folderBarHtml(ctx, label) {
         <select data-fold-sort aria-label="Sort folders">${Object.entries(FOLDER_SORTS).map(([k, v]) => `<option value="${k}" ${folderSort() === k ? "selected" : ""}>${v}</option>`).join("")}</select>
       </label>
       <button class="btn sm" data-arrange="${esc(ctx)}" title="Drag folders into your own order">${icon("grip")} Arrange</button>
+      ${ctx === "" && state.view === "admin" ? `<button class="btn sm primary" data-new-folder title="Add a folder to every month">${icon("plus")} New folder</button>` : ""}
     </div>
   </div>`;
 }
@@ -1691,6 +1698,12 @@ function renderMonthsPanel(body) {
       } else { state.arrange = null; toast("Folder order saved."); }
       return updateMonths();
     }
+    const fBtn = e.target.closest("[data-new-folder],[data-rename-folder],[data-del-folder]");
+    if (fBtn) {
+      if (fBtn.dataset.newFolder !== undefined) return newFolder();
+      if (fBtn.dataset.renameFolder !== undefined) return renameFolder(state.monthNav.category);
+      return deleteFolder(state.monthNav.category);
+    }
     const sfBtn = e.target.closest("[data-new-sub],[data-del-sub],[data-upload-here]");
     if (sfBtn) {
       if (sfBtn.dataset.newSub !== undefined) return newSubfolder();
@@ -1906,6 +1919,59 @@ function exportYearSummary(year) {
   downloadCsv(["Month", "Sales (collected)", "Expenses", "Net", "Billed (invoices)", "Tax withheld"], rows, `sales-expenses-${year}`);
 }
 
+// ---- Folders the administrator adds (SQL 011). They appear in every month. ----
+function folderNameDialog({ title, intro, value = "", ok }) {
+  return new Promise((resolve) => {
+    const m = openModal(`
+      <div class="modal-head">${icon("folder")}<h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+      <div class="modal-body"><p class="muted small" style="margin-top:0">${intro}</p>
+        <label class="field"><span>Folder name</span><input class="input" id="fd-name" maxlength="60" value="${esc(value)}" placeholder="e.g. Payroll, Vehicle expenses, Warranties"></label></div>
+      <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="fd-ok">${esc(ok)}</button></div>`, "medium");
+    const inp = $("#fd-name", m.el); inp.focus(); inp.select();
+    let done = false;
+    const go = () => {
+      const n = inp.value.replace(/\//g, "-").trim().replace(/\s+/g, " ");
+      if (!n) return inp.focus();
+      done = true; m.close(); resolve(n);
+    };
+    $("#fd-ok", m.el).addEventListener("click", go);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    m.el.addEventListener("click", (e) => { if (e.target.closest("[data-close]") && !done) resolve(null); });
+  });
+}
+
+async function newFolder() {
+  const name = await folderNameDialog({ title: "New folder", intro: "It appears in <b>every month</b>, for everyone, next to the other folders.", ok: "Create" });
+  if (!name) return;
+  if (allCategories().some((c) => c.toLowerCase() === name.toLowerCase())) return toast(`There is already a folder called “${name}”.`, "error");
+  const { error } = await sb.from("custom_folders").insert({ name, created_by: state.profile.id });
+  if (error) return toast(/duplicate/i.test(error.message) ? `There is already a folder called “${name}”.` : error.message, "error");
+  toast(`Created “${name}” in every month`, "success");
+  await loadData(); refreshView();
+}
+
+async function renameFolder(old) {
+  const name = await folderNameDialog({ title: "Rename folder", intro: `Its files and subfolders in every month move with it.`, value: old, ok: "Rename" });
+  if (!name || name === old) return;
+  if (allCategories().some((c) => c !== old && c.toLowerCase() === name.toLowerCase())) return toast(`There is already a folder called “${name}”.`, "error");
+  const { error } = await sb.rpc("rename_custom_folder", { p_old: old, p_new: name });
+  if (error) return toast(error.message, "error");
+  const order = state.prefs.folderOrder?.[""];
+  if (order) { const i = order.indexOf(old); if (i >= 0) { order[i] = name; savePrefs(); } }
+  state.monthNav.category = name;
+  toast(`Renamed to “${name}”`, "success");
+  await loadData(); refreshView();
+}
+
+async function deleteFolder(name) {
+  if (!(await confirmDialog({ title: "Delete this folder?", body: `“<b>${esc(name)}</b>” is empty in every month, so nothing else is deleted.`, confirmText: "Delete", danger: true }))) return;
+  const { error } = await sb.from("custom_folders").delete().eq("name", name);
+  if (error) return toast(error.message, "error");
+  state.monthNav.category = null; state.monthNav.sub = "";
+  toast("Folder deleted", "success");
+  await loadData(); refreshView();
+}
+
 async function newSubfolder() {
   const nav = state.monthNav;
   const m = openModal(`
@@ -2030,6 +2096,7 @@ function updateMonths() {
         <button class="btn sm primary" data-upload-here>${icon("upload")} Upload here</button>
         <button class="btn sm" data-new-sub>${icon("plus")} New subfolder</button>
         ${nav.sub && canDelete(nav.sub) ? `<button class="btn sm ghost danger-text" data-del-sub="${esc(nav.sub)}">${icon("trash")} Delete this empty subfolder</button>` : ""}
+        ${!nav.sub && state.view === "admin" && isCustomFolder(nav.category) ? `<button class="btn sm ghost" data-rename-folder>${icon("edit")} Rename folder</button>${!state.docs.some((d) => d.category === nav.category) && !state.subfolders.some((f) => f.category === nav.category) ? `<button class="btn sm ghost danger-text" data-del-folder>${icon("trash")} Delete this empty folder</button>` : ""}` : ""}
       </div>
       ${kids.length ? `${kids.length > 1 ? folderBarHtml(subCtx, "Subfolders") : ""}<div class="cat-grid sub-grid ${state.arrange === subCtx ? "arrange-grid" : ""}" id="fold-grid">${sortFolders(kids.map((p) => ({ name: p.split("/").pop(), path: `${nav.category}/${p}`, sub: p, ...folderStats(monthDocs.filter((d) => inSub(d, p))) })), subCtx).map((it) => {
         if (state.arrange === subCtx) return arrangeCardHtml(it, "sub-card");
@@ -2879,7 +2946,8 @@ const GUIDE = [
       <li>Open that subfolder and press <b>New subfolder</b> again to go one level deeper (for example the school's name).</li>
       <li>Press <b>Upload here</b> inside a subfolder to send files straight into it.</li>
     </ol>
-    <p class="tip">Subfolders show up in every month. To move a file into one, use the folder button ${icon("folder")} on the file. Admins can delete a subfolder once it's empty.</p>` },
+    <p class="tip">Subfolders show up in every month. To move a file into one, use the folder button ${icon("folder")} on the file. Admins can delete a subfolder once it's empty.</p>
+    <p class="admin-only"><b>Need a whole new folder</b> (like Payroll)? In any month press <b>New folder</b> next to Arrange. It appears in every month for everyone. Open it to <b>Rename</b> it, or delete it while it's empty.</p>` },
   { id: "find", for: "admin", ic: "calendar", title: "Find a file", go: "months", body: `
     <ol class="steps">
       <li><b>By month:</b> open <b>Months</b>, tap a month, then a folder. Use the arrows to change the year.</li>
@@ -3063,7 +3131,7 @@ const BOT_KEYS = {
   "start-admin": "start begin first setup new", "start-emp": "start begin first new sign in change my password my account",
   upload: "upload send add submit put attach", version: "rename name change wrong long tidy replace fix update correct new version",
   status: "status mean approved submitted reviewed needs changes", arrange: "sort order drag move reorder arrange",
-  subfolders: "subfolder inside folder province school", find: "find search look locate where",
+  subfolders: "subfolder inside folder province school new folder extra add folder", find: "find search look locate where",
   review: "check approve review download delete remove open preview", logbook: "record add entry logbook new edit",
   import: "import excel xlsx csv tab tabs sheet read automatic fill drop", bids: "bid philgeps notice deadline closing opening",
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
