@@ -991,7 +991,8 @@ const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefine
 // Shared document table (used by the Months view, All files and the employee page).
 function docTableHtml(rows, { admin = true, showMonth = true, showCategory = true, group = false } = {}) {
   let lastOwner = null;
-  const cols = 4 + (admin ? 2 : 1) + (showMonth ? 1 : 0) + (showCategory ? 1 : 0);
+  const cols = 5 + (admin ? 2 : 1) + (showMonth ? 1 : 0) + (showCategory ? 1 : 0);
+  pruneSelection("docs", rows.map((d) => d.id));
   const body = rows.map((d) => {
     let groupRow = "";
     if (group && admin && d.owner_id !== lastOwner) {
@@ -1000,7 +1001,8 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
       groupRow = `<tr class="group"><td colspan="${cols}">${esc(d.owner?.full_name || d.owner?.email || "Unknown")} <span class="faint small" style="font-weight:500">· ${n} document${n === 1 ? "" : "s"}</span></td></tr>`;
     }
     const v = d.latest;
-    return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""}">
+    return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""} ${selection.docs.has(d.id) ? "selected" : ""}">
+      ${selCell("docs", d.id)}
       ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>` : ""}
       <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title renamable" data-rename-doc="${d.id}" title="${esc(d.title)} (double-click to rename)">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
       ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
@@ -1021,9 +1023,165 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
       </td></tr>`;
   }).join("");
   const th = (key, label) => `<th class="sortable" data-sort="${key}">${label}${state.sort.key === key ? `<span class="arrow">${state.sort.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`;
-  return `<table class="data"><thead><tr>
-    ${admin ? th("employee", "Employee") : ""}${th("title", "Document")}${showMonth ? th("month", "Month") : ""}${showCategory ? th("category", "Folder") : ""}${th("version", "Version")}${th("uploaded", "Uploaded")}${th("status", "Status")}<th></th>
+  return `${bulkBarHtml("docs")}<table class="data selectable"><thead><tr>
+    ${selHead("docs", rows.map((d) => d.id))}${admin ? th("employee", "Employee") : ""}${th("title", "Document")}${showMonth ? th("month", "Month") : ""}${showCategory ? th("category", "Folder") : ""}${th("version", "Version")}${th("uploaded", "Uploaded")}${th("status", "Status")}<th></th>
   </tr></thead><tbody>${body}</tbody></table>`;
+}
+
+
+// ---------------------------------------------------------------------
+// Select several rows (tick boxes) and act on them together
+// ---------------------------------------------------------------------
+const selection = { lb: new Set(), docs: new Set() };
+const selCell = (scope, id) => `<td class="sel-cell" data-label=""><input type="checkbox" class="row-check" data-sel="${scope}" value="${id}" ${selection[scope].has(id) ? "checked" : ""} aria-label="Select this row"></td>`;
+const selHead = (scope, ids) => { const n = ids.filter((id) => selection[scope].has(id)).length; return `<th class="sel-cell"><input type="checkbox" class="row-check" data-sel-all="${scope}" ${n && n === ids.length ? "checked" : ""} aria-label="Select all" title="Select all"></th>`; };
+function pruneSelection(scope, visibleIds) {
+  const keep = new Set(visibleIds);
+  for (const id of [...selection[scope]]) if (!keep.has(id)) selection[scope].delete(id);
+}
+
+function bulkBarHtml(scope) {
+  const n = selection[scope].size;
+  const admin = state.view === "admin";
+  const inner = scope === "lb"
+    ? `<label class="bulk-status">${icon("check")}<select data-bulk-status="lb" aria-label="Change status of the selected entries"><option value="">Change status…</option>${LB_STATUSES.map((t) => `<option>${t}</option>`).join("")}</select></label>
+       <button class="btn sm" data-bulk="lb-download">${icon("download")} Download Excel</button>
+       ${admin ? `<button class="btn sm danger" data-bulk="lb-delete">${icon("trash")} Delete</button>` : ""}`
+    : `${admin ? `<label class="bulk-status">${icon("check")}<select data-bulk-status="docs" aria-label="Change status of the selected files"><option value="">Change status…</option>${Object.entries(STATUSES).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>` : ""}
+       <button class="btn sm" data-bulk="docs-download">${icon("download")} Download</button>
+       ${admin ? `<button class="btn sm danger" data-bulk="docs-trash">${icon("trash")} Move to trash</button>` : ""}`;
+  return `<div class="bulk-bar" data-bulk-bar="${scope}" ${n ? "" : "hidden"}>
+    <b class="bulk-count">${n} selected</b>${inner}
+    <button class="btn sm ghost" data-bulk="${scope}-clear">Clear</button>
+  </div>`;
+}
+
+function refreshSelectionUi(table, scope) {
+  const wrap = table.closest(".table-wrap") || table.parentElement;
+  const boxes = [...table.querySelectorAll(`[data-sel="${scope}"]`)];
+  boxes.forEach((b) => { b.checked = selection[scope].has(b.value); b.closest("tr")?.classList.toggle("selected", b.checked); });
+  const all = table.querySelector(`[data-sel-all="${scope}"]`);
+  if (all) { const n = boxes.filter((b) => b.checked).length; all.checked = n > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; }
+  const bar = wrap.querySelector(`[data-bulk-bar="${scope}"]`);
+  if (bar) { bar.hidden = !selection[scope].size; bar.querySelector(".bulk-count").textContent = `${selection[scope].size} selected`; }
+}
+
+document.addEventListener("change", (e) => {
+  const one = e.target.closest("[data-sel]"), all = e.target.closest("[data-sel-all]"), st = e.target.closest("[data-bulk-status]");
+  if (one) {
+    const scope = one.dataset.sel;
+    if (one.checked) selection[scope].add(one.value); else selection[scope].delete(one.value);
+    refreshSelectionUi(one.closest("table"), scope);
+  } else if (all) {
+    const scope = all.dataset.selAll, table = all.closest("table");
+    table.querySelectorAll(`[data-sel="${scope}"]`).forEach((b) => { if (all.checked) selection[scope].add(b.value); else selection[scope].delete(b.value); });
+    refreshSelectionUi(table, scope);
+  } else if (st && st.value) {
+    const value = st.value; st.value = "";
+    bulkStatus(st.dataset.bulkStatus, value);
+  }
+});
+// Shift-click a box to tick everything between it and the last one you ticked.
+let lastSelBox = null;
+document.addEventListener("click", (e) => {
+  const box = e.target.closest("[data-sel]");
+  if (box && e.shiftKey && lastSelBox && lastSelBox.dataset.sel === box.dataset.sel && lastSelBox.isConnected) {
+    const boxes = [...box.closest("table").querySelectorAll(`[data-sel="${box.dataset.sel}"]`)];
+    const [a, b] = [boxes.indexOf(lastSelBox), boxes.indexOf(box)].sort((x, y) => x - y);
+    if (a >= 0) boxes.slice(a, b + 1).forEach((x) => (box.checked ? selection[x.dataset.sel].add(x.value) : selection[x.dataset.sel].delete(x.value)));
+    setTimeout(() => refreshSelectionUi(box.closest("table"), box.dataset.sel));
+  }
+  if (box) lastSelBox = box;
+  const btn = e.target.closest("[data-bulk]");
+  if (btn) bulkAction(btn.dataset.bulk);
+});
+
+const selectedEntries = () => state.logbook.filter((x) => selection.lb.has(x.id));
+const selectedDocs = () => state.docs.filter((d) => selection.docs.has(d.id));
+
+async function bulkStatus(scope, value) {
+  const ids = [...selection[scope]];
+  if (!ids.length) return;
+  const label = scope === "lb" ? value : STATUSES[value];
+  if (!(await confirmDialog({ title: `Mark ${ids.length} as ${label}?`, body: `The status of the ${ids.length} selected ${scope === "lb" ? `entr${ids.length === 1 ? "y" : "ies"}` : `file${ids.length === 1 ? "" : "s"}`} becomes <b>${esc(label)}</b>.`, confirmText: "Change status" }))) return;
+  const { error } = await sb.from(scope === "lb" ? "logbook_entries" : "documents").update({ status: value }).in("id", ids);
+  if (error) return toast(error.message, "error");
+  toast(`${ids.length} marked ${label}`, "success");
+  await loadData(); refreshView();
+}
+
+async function bulkAction(act) {
+  if (act.endsWith("-clear")) {
+    const scope = act.split("-")[0];
+    selection[scope].clear();
+    document.querySelectorAll(`[data-sel="${scope}"]`).forEach((b) => refreshSelectionUi(b.closest("table"), scope));
+    return;
+  }
+  if (act === "lb-download") {
+    const list = selectedEntries();
+    if (list.length) downloadLogbookXlsx(list, `logbook-${list.length}-selected`);
+    return;
+  }
+  if (act === "lb-delete") {
+    const list = selectedEntries();
+    if (!list.length) return;
+    const ok = await confirmDialog({ title: `Delete ${list.length} entr${list.length === 1 ? "y" : "ies"}?`, body: `${list.slice(0, 5).map((x) => `• ${esc(x.entry_type)} · ${esc(x.agency || x.school || x.supplier || x.description || "")} · ${esc(fmtDay(x.entry_date))}`).join("<br>")}${list.length > 5 ? `<br>…and ${list.length - 5} more` : ""}<br><br>This can't be undone. Tip: press <b>Download Excel</b> first if you want a copy.`, confirmText: `Delete ${list.length}`, danger: true });
+    if (!ok) return;
+    const { error } = await sb.from("logbook_entries").delete().in("id", list.map((x) => x.id));
+    if (error) return toast(error.message, "error");
+    selection.lb.clear();
+    toast(`${list.length} entr${list.length === 1 ? "y" : "ies"} deleted`, "success");
+    await loadData(); return refreshView();
+  }
+  if (act === "docs-download") return downloadDocsZip(selectedDocs());
+  if (act === "docs-trash") {
+    const list = selectedDocs();
+    if (!list.length) return;
+    const ok = await confirmDialog({ title: `Move ${list.length} file${list.length === 1 ? "" : "s"} to the trash?`, body: `${list.slice(0, 5).map((d) => `• ${esc(d.title)}`).join("<br>")}${list.length > 5 ? `<br>…and ${list.length - 5} more` : ""}<br><br>Employees will no longer see them. You can restore them from the Trash.`, confirmText: "Move to trash", danger: true });
+    if (!ok) return;
+    const { error } = await sb.from("documents").update({ deleted_at: new Date().toISOString() }).in("id", list.map((d) => d.id));
+    if (error) return toast(error.message, "error");
+    selection.docs.clear();
+    toast(`${list.length} moved to trash`, "success");
+    await loadData(); return refreshView();
+  }
+}
+
+// One file downloads directly; several go into one zip.
+async function downloadDocsZip(list) {
+  list = list.filter((d) => d.latest);
+  if (!list.length) return;
+  if (list.length === 1) return downloadVersion(list[0].latest);
+  const safe = (t) => String(t || "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 80) || "untitled";
+  const m = openModal(`<div class="modal-head">${icon("download")}<h2>Preparing ${list.length} files</h2></div><div class="modal-body"><p id="dz-msg">Loading…</p><div class="meter"><span id="dz-bar" style="width:2%"></span></div></div>`);
+  const msg = $("#dz-msg", m.el), bar = $("#dz-bar", m.el);
+  try {
+    const { default: JSZip } = await import("https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm");
+    const zip = new JSZip(), used = new Set();
+    let done = 0, failed = 0;
+    for (const d of list) {
+      const v = d.latest;
+      const { data, error } = await sb.storage.from(BUCKET).download(v.storage_path);
+      if (error || !data) failed++;
+      else {
+        let name = `${safe(d.title)}.${v.file_ext}`, i = 2;
+        while (used.has(name.toLowerCase())) name = `${safe(d.title)} (${i++}).${v.file_ext}`;
+        used.add(name.toLowerCase());
+        zip.file(name, data);
+      }
+      done++;
+      msg.textContent = `Adding files… ${done} of ${list.length}`;
+      bar.style.width = `${Math.max(2, (done / list.length) * 90)}%`;
+    }
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `${safe(COMPANY_NAME)} files ${localDay(new Date().toISOString())}.zip`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    m.close();
+    toast(failed ? `Downloaded, but ${failed} file${failed === 1 ? "" : "s"} could not be added` : `${list.length} files downloaded as a zip`, failed ? "error" : "success");
+  } catch (e) {
+    m.close(); toast(`Download failed: ${e.message || e}`, "error");
+  }
 }
 
 function sortDocs(rows) {
@@ -2423,9 +2581,10 @@ function updateLogbook() {
     return;
   }
   const cols = lbColumns(admin).filter((c) => c.always || !lbHidden().includes(c.key));
-  wrap.innerHTML = `<table class="data logbook"><thead><tr>${cols.map((c) => `<th class="${c.num ? "num" : ""}">${c.label}</th>`).join("")}<th></th></tr></thead><tbody>
-    ${rows.map((e) => { const bal = balanceOf(e); return `<tr class="${isOverdue(e) ? "overdue" : ""}">
-      ${cols.map((c) => c.cell(e, bal)).join("")}
+  pruneSelection("lb", rows.map((e) => e.id));
+  wrap.innerHTML = `${bulkBarHtml("lb")}<table class="data logbook selectable"><thead><tr>${selHead("lb", rows.map((e) => e.id))}${cols.map((c) => `<th class="${c.num ? "num" : ""}">${c.label}</th>`).join("")}<th></th></tr></thead><tbody>
+    ${rows.map((e) => { const bal = balanceOf(e); return `<tr class="${isOverdue(e) ? "overdue" : ""} ${selection.lb.has(e.id) ? "selected" : ""}">
+      ${selCell("lb", e.id)}${cols.map((c) => c.cell(e, bal)).join("")}
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
@@ -3129,6 +3288,7 @@ const GUIDE = [
       <dt>Who can see my files?</dt><dd>You and the administrators. Other employees can't.</dd>
       <dt>Do I need to fill in every box?</dt><dd>No. Only boxes without <span class="opt">(optional)</span> are needed.</dd>
       <dt>I forgot my password.</dt><dd>Ask the administrator to press <b>Reset password</b> for your username.</dd>
+      <dt>Can I pick several files or entries at once?</dt><dd>Yes. Tick the boxes on the left (the box at the top ticks everything shown; on a computer, Shift-click ticks a whole range). A bar appears with what you can do to all of them, like <b>Download</b>, <b>Change status</b> or <b>Delete</b>.</dd>
       <dt>The page looks old after an update.</dt><dd>Close the app or tab and open it again.</dd>
     </dl>` },
 ];
