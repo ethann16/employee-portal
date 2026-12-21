@@ -2107,6 +2107,7 @@ function renderLogbookPanel(body) {
           <button class="btn" id="lb-all">All months</button>
           <button class="btn" id="lb-import">${icon("upload")} Import</button>
           <button class="btn" id="lb-export" title="Download the entries shown below as an Excel file">${icon("download")} Download Excel</button>
+          <button class="btn" id="lb-cols" title="Choose which columns to show">${icon("sheet")} Columns</button>
           <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
         </div>
       </div>
@@ -2127,6 +2128,7 @@ function renderLogbookPanel(body) {
   $("#lb-all").addEventListener("click", () => { f.month = ""; $("#lb-month").value = ""; updateLogbook(); });
   $("#lb-add").addEventListener("click", () => openLogbookForm());
   $("#lb-export").addEventListener("click", exportLogbookCsv);
+  $("#lb-cols").addEventListener("click", openLbColumns);
   $("#lb-import").addEventListener("click", openImportDialog);
   $("#lb-table").addEventListener("click", onLogbookAction);
   $("#lb-table").addEventListener("change", onLogbookStatusChange);
@@ -2202,28 +2204,66 @@ function updateLogbook() {
     wrap.innerHTML = `<div class="empty">${icon("book")}<div>${state.logbook.length ? "No entries match these filters." : "No logbook entries yet. Click “New entry” to add the first one."}</div></div>`;
     return;
   }
-  wrap.innerHTML = `<table class="data logbook"><thead><tr>
-      <th>Date</th><th>Type</th><th>Agency</th><th>School</th><th>Supplier</th><th>City</th><th>Contact no.</th><th>Reference</th><th>Description</th>
-      <th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th><th>Due</th><th class="num">Bid price</th><th>Status</th>${admin ? "<th>Encoded by</th>" : ""}<th></th></tr></thead><tbody>
+  const cols = lbColumns(admin).filter((c) => c.always || !lbHidden().includes(c.key));
+  wrap.innerHTML = `<table class="data logbook"><thead><tr>${cols.map((c) => `<th class="${c.num ? "num" : ""}">${c.label}</th>`).join("")}<th></th></tr></thead><tbody>
     ${rows.map((e) => { const bal = balanceOf(e); return `<tr class="${isOverdue(e) ? "overdue" : ""}">
-      <td class="nowrap">${esc(fmtDay(e.entry_date))}${e.created_at ? `<div class="small faint" title="When this entry was added to the portal">Added ${esc(fmtDate(e.created_at))}</div>` : ""}</td>
-      <td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span></td>
-      <td>${esc(e.agency)}</td><td>${esc(e.school)}</td><td>${esc(e.supplier)}</td><td>${esc(e.city)}</td>
-      <td class="nowrap">${esc(e.contact_number)}</td><td class="nowrap">${esc(e.reference_no)}</td>
-      <td class="small" style="max-width:240px">${esc(e.description)}${e.notes ? `<div class="faint">${esc(e.notes)}</div>` : ""}</td>
-      <td class="num nowrap">${esc(money(e.amount))}</td><td class="num nowrap">${esc(money(e.amount_paid))}${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax withheld</div>` : ""}</td>
-      <td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>
-      <td class="nowrap">${dueHtml(e)}${bidDatesHtml(e)}</td>
-      <td class="num nowrap">${esc(money(e.bid_price))}${e.abc ? `<div class="small faint">ABC ${esc(money(e.abc))}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>
-      <td><select class="badge status-pill lbs-${slug(e.status)}" data-lb-status="${e.id}" aria-label="Status" title="Click to change the status">${(LB_STATUSES.includes(e.status) ? LB_STATUSES : [e.status, ...LB_STATUSES]).map((st) => `<option ${st === e.status ? "selected" : ""}>${esc(st)}</option>`).join("")}</select></td>
-      ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
+      ${cols.map((c) => c.cell(e, bal)).join("")}
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
-        <button class="icon-btn" data-lb="download" data-id="${e.id}" title="Download this entry (Excel)">${icon("download")}</button>
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
-        <button class="icon-btn" data-lb="copy" data-id="${e.id}" title="Duplicate as a new entry">${icon("plus")}</button>
-        ${admin ? `<button class="icon-btn danger" data-lb="delete" data-id="${e.id}" title="Delete">${icon("trash")}</button>` : ""}
+        <button class="icon-btn" data-lb="more" data-id="${e.id}" title="More: download, duplicate${admin ? ", delete" : ""}" aria-haspopup="menu">${icon("more")}</button>
       </td></tr>`; }).join("")}</tbody></table>`;
+}
+
+// Small menu under the ⋯ button of a logbook row.
+function openRowMenu(btn, entry) {
+  $("#row-menu")?.remove();
+  const admin = state.view === "admin";
+  const menu = document.createElement("div");
+  menu.id = "row-menu"; menu.className = "row-menu"; menu.setAttribute("role", "menu");
+  menu.innerHTML = `<button role="menuitem" data-lb="download" data-id="${entry.id}">${icon("download")} Download (Excel)</button>
+    <button role="menuitem" data-lb="copy" data-id="${entry.id}">${icon("plus")} Duplicate as new entry</button>
+    ${admin ? `<button role="menuitem" class="danger-text" data-lb="delete" data-id="${entry.id}">${icon("trash")} Delete</button>` : ""}`;
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+  const close = () => { menu.remove(); document.removeEventListener("click", away, true); removeEventListener("scroll", close, true); };
+  const away = (ev) => { if (!menu.contains(ev.target) && ev.target !== btn) close(); };
+  menu.addEventListener("click", (ev) => { if (ev.target.closest("[data-lb]")) { close(); onLogbookAction(ev); } });
+  menu.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { close(); btn.focus(); } });
+  setTimeout(() => { document.addEventListener("click", away, true); addEventListener("scroll", close, true); }, 0);
+  menu.querySelector("button")?.focus();
+}
+
+// Logbook table columns. People can hide the ones they don't need (saved per login).
+function lbColumns(admin) {
+  return [
+    { key: "date", label: "Date", always: true, cell: (e) => `<td class="lb-date">${esc(fmtDay(e.entry_date))}${e.created_at ? `<div class="small faint" title="Added to the portal ${esc(fmtDate(e.created_at))}">Added ${esc(fmtDateTime(e.created_at))}${admin && e.created_by_name ? ` by ${esc(e.created_by_name)}` : ""}</div>` : ""}</td>` },
+    { key: "type", label: "Type", cell: (e) => `<td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span></td>` },
+    { key: "who", label: "Agency / school", cell: (e) => `<td class="lb-who">${esc(e.agency)}${e.school ? `<div class="small muted">${esc(e.school)}</div>` : ""}</td>` },
+    { key: "supplier", label: "Supplier", cell: (e) => `<td class="lb-who">${esc(e.supplier)}</td>` },
+    { key: "city", label: "City / contact", cell: (e) => `<td>${esc(e.city)}${e.contact_number ? `<div class="small muted nowrap">${esc(e.contact_number)}</div>` : ""}</td>` },
+    { key: "ref", label: "Reference", cell: (e) => `<td>${esc(e.reference_no)}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>` },
+    { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
+    { key: "amount", label: "Amount", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount))}</span>${e.bid_price != null ? `<div class="small faint nowrap">Bid ${esc(money(e.bid_price))}</div>` : ""}${e.abc ? `<div class="small faint nowrap">ABC ${esc(money(e.abc))}</div>` : ""}</td>` },
+    { key: "paid", label: "Paid", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount_paid))}</span>${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax</div>` : ""}</td>` },
+    { key: "balance", label: "Balance", num: true, cell: (e, bal) => `<td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>` },
+    { key: "due", label: "Due / bid dates", cell: (e) => `<td class="lb-due">${dueHtml(e)}${bidDatesHtml(e)}</td>` },
+    { key: "status", label: "Status", always: true, cell: (e) => `<td><select class="badge status-pill lbs-${slug(e.status)}" data-lb-status="${e.id}" aria-label="Status" title="Click to change the status">${(LB_STATUSES.includes(e.status) ? LB_STATUSES : [e.status, ...LB_STATUSES]).map((st) => `<option ${st === e.status ? "selected" : ""}>${esc(st)}</option>`).join("")}</select></td>` },
+  ];
+}
+const lbHidden = () => (Array.isArray(state.prefs?.lbHidden) ? state.prefs.lbHidden : []);
+function openLbColumns() {
+  const cols = lbColumns(state.view === "admin").filter((c) => !c.always);
+  const m = openModal(`
+    <div class="modal-head">${icon("sheet")}<h2>Columns to show</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body"><p class="small muted" style="margin-top:0">Hide columns you don't need so the table fits your screen. Date, Description and Status always show. Saved for your login.</p>
+      <div class="col-picks">${cols.map((c) => `<label class="check"><input type="checkbox" value="${c.key}" ${lbHidden().includes(c.key) ? "" : "checked"}> ${c.label}</label>`).join("")}</div></div>
+    <div class="modal-foot"><button class="btn ghost" id="col-all">Show all</button><button class="btn primary" data-close>Done</button></div>`);
+  const save = () => { state.prefs.lbHidden = [...m.el.querySelectorAll(".col-picks input")].filter((i) => !i.checked).map((i) => i.value); savePrefs(); updateLogbook(); };
+  m.el.querySelectorAll(".col-picks input").forEach((i) => i.addEventListener("change", save));
+  $("#col-all", m.el).addEventListener("click", () => { m.el.querySelectorAll(".col-picks input").forEach((i) => { i.checked = true; }); save(); });
 }
 
 // Change an entry's status straight from the table (click the coloured status).
@@ -2364,6 +2404,7 @@ async function onLogbookAction(ev) {
   const entry = state.logbook.find((e) => e.id === b.dataset.id);
   if (!entry) return;
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
+  if (b.dataset.lb === "more") return openRowMenu(b, entry);
   if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
   if (b.dataset.lb === "download") return downloadLogbookXlsx([entry], `${entry.entry_type}-${entry.reference_no || entry.entry_date}`.toLowerCase().replace(/\s+/g, "-"));
   if (b.dataset.lb === "paid") {
