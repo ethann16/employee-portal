@@ -737,3 +737,8 @@ table.ys tr.total td { border-top: 2px solid var(--border); }
   .fold-sort select { height: 36px; font-size: 14px; }
   .arrange-card .fold-move .icon-btn { width: 38px; height: 38px; }
 }
+/* Direct mouse drag on the normal folder grid */
+.cat-grid > .cat-card { user-select: none; -webkit-user-select: none; }
+.cat-grid > .cat-card.dragging { opacity: .8; outline: 2px solid currentColor; outline-offset: 2px; box-shadow: 0 10px 26px rgba(16,24,40,.18); transform: scale(1.03); cursor: grabbing; z-index: 2; position: relative; }
+.cat-grid.drag-live, .cat-grid.drag-live * { cursor: grabbing !important; }
+.cat-grid.drag-live > .cat-card:not(.dragging) { transition: transform .12s; }

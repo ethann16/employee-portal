@@ -785,7 +785,7 @@ function saveFolderOrder(ctx, names) {
 function folderBarHtml(ctx, label) {
   if (state.arrange === ctx) {
     return `<div class="fold-bar arranging" role="status">
-      <div class="fold-tip">${icon("grip")}<span><b>Arrange folders:</b> drag a folder to a new spot, or use the arrows. Your order is saved for you on every device.</span></div>
+      <div class="fold-tip">${icon("grip")}<span><b>Arrange folders:</b> drag a folder to a new spot, or use the arrows. (On a computer you can also just drag folders without pressing Arrange.) Your order is saved for you on every device.</span></div>
       <div class="fold-actions"><button class="btn sm ghost" data-arrange-reset>Reset</button><button class="btn sm primary" data-arrange-done>${icon("check")} Done</button></div>
     </div>`;
   }
@@ -814,6 +814,60 @@ function arrangeCardHtml(it, extraClass) {
     <div class="fold-move"><button class="icon-btn" data-move="-1" title="Move earlier" aria-label="Move ${esc(it.name)} earlier">${icon("left")}</button><button class="icon-btn" data-move="1" title="Move later" aria-label="Move ${esc(it.name)} later">${icon("right")}</button></div>
   </div>`;
 }
+// Direct drag on the normal folder grid: hold the left mouse button on a
+// folder and move it. A plain click still opens the folder. (On phones a
+// finger swipe scrolls the page, so phones use Arrange instead.)
+function bindFolderDrag(grid, ctx) {
+  if (!grid || grid.dataset.dragBound) return;
+  grid.dataset.dragBound = "1";
+  const SEL = ".cat-card[data-cat], .cat-card[data-sub]";
+  let d = null, suppress = false;
+  grid.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    const card = e.target.closest(SEL);
+    if (!card || card.parentNode !== grid) return;
+    d = { card, x: e.clientX, y: e.clientY, id: e.pointerId, active: false, moved: false };
+  });
+  grid.addEventListener("pointermove", (e) => {
+    if (!d) return;
+    if (!d.active) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+      d.active = true;
+      try { d.card.setPointerCapture(d.id); } catch {}
+      d.card.classList.add("dragging");
+      grid.classList.add("drag-live");
+      getSelection()?.removeAllRanges();
+    }
+    e.preventDefault();
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(SEL);
+    if (over && over !== d.card && over.parentNode === grid) {
+      const kids = [...grid.children];
+      if (kids.indexOf(d.card) < kids.indexOf(over)) over.after(d.card); else over.before(d.card);
+      d.moved = true;
+    }
+  });
+  const end = () => {
+    if (!d) return;
+    if (d.active) {
+      d.card.classList.remove("dragging");
+      grid.classList.remove("drag-live");
+      suppress = true; // the click that follows a drag must not open the folder
+      setTimeout(() => { suppress = false; }, 300);
+      if (d.moved) {
+        saveFolderOrder(ctx, [...grid.querySelectorAll(SEL)].map((x) => x.querySelector(".cat-name").textContent));
+        const sel = document.querySelector("[data-fold-sort]");
+        if (sel) sel.value = "custom";
+        toast("Folder order saved.");
+      }
+    }
+    d = null;
+  };
+  grid.addEventListener("pointerup", end);
+  grid.addEventListener("pointercancel", end);
+  grid.addEventListener("click", (e) => { if (suppress) { suppress = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  grid.addEventListener("dragstart", (e) => e.preventDefault());
+}
+
 // Drag to reorder with mouse, finger or pen (pointer events work on phones too).
 function bindArrange(grid, ctx) {
   if (!grid || grid.dataset.bound) return;
@@ -1792,7 +1846,7 @@ function updateMonths() {
     body.innerHTML = `${folderBarHtml("", `Folders in ${MONTH_NAMES[nav.month - 1]}`)}<div class="cat-grid ${arranging ? "arrange-grid" : ""}" id="fold-grid">${items.map((it) => {
       const tone = `cat-${cats.indexOf(it.name) % 12}`;
       if (arranging) return arrangeCardHtml(it, tone);
-      return `<button class="cat-card ${tone}" data-cat="${esc(it.name)}">
+      return `<button class="cat-card ${tone}" data-cat="${esc(it.name)}" title="Click to open · hold and drag to move">
         <div class="cat-icon">${icon("folder")}</div>
         <div><div class="cat-name">${esc(it.name)}</div><div class="small muted">${it.files} file${it.files === 1 ? "" : "s"}${it.recent && it.files ? ` · last ${relTime(it.recent)}` : ""}${sortHint(it)}</div></div>
       </button>`;
@@ -1817,13 +1871,15 @@ function updateMonths() {
       ${kids.length ? `${kids.length > 1 ? folderBarHtml(subCtx, "Subfolders") : ""}<div class="cat-grid sub-grid ${state.arrange === subCtx ? "arrange-grid" : ""}" id="fold-grid">${sortFolders(kids.map((p) => ({ name: p.split("/").pop(), path: `${nav.category}/${p}`, sub: p, ...folderStats(monthDocs.filter((d) => inSub(d, p))) })), subCtx).map((it) => {
         if (state.arrange === subCtx) return arrangeCardHtml(it, "sub-card");
         const deeper = subChildren(nav.category, it.sub).length;
-        return `<button class="cat-card sub-card" data-sub="${esc(it.sub)}"><div class="cat-icon">${icon("folder")}</div>
+        return `<button class="cat-card sub-card" data-sub="${esc(it.sub)}" title="Click to open · hold and drag to move"><div class="cat-icon">${icon("folder")}</div>
           <div><div class="cat-name">${esc(it.name)}</div><div class="small muted">${it.files} file${it.files === 1 ? "" : "s"} this month${deeper ? ` · ${deeper} subfolder${deeper === 1 ? "" : "s"}` : ""}${sortHint(it)}</div></div></button>`;
       }).join("")}</div>` : ""}
       <div class="section-label">${kids.length ? "Files here" : "Files"}</div>
       <div class="table-wrap" id="m-table"></div>`;
   }
   if (state.arrange != null) bindArrange($("#fold-grid"), state.arrange);
+  else if (nav.category == null) bindFolderDrag($("#fold-grid"), "");
+  else bindFolderDrag($("#fold-grid"), nav.sub ? `${nav.category}/${nav.sub}` : nav.category);
   const rows = sortDocs(monthRows());
   const wrap = $("#m-table");
   if (!rows.length) {
@@ -2515,7 +2571,8 @@ const GUIDE = [
     <ol class="steps">
       <li>Open <b>Months</b> and tap a month to see its folders.</li>
       <li><b>To sort:</b> use the <b>Sort</b> menu above the folders. Choose Name A to Z, Name Z to A, Most files, Biggest size, Most used (the folders you open and upload to most) or Recently updated.</li>
-      <li><b>To put them in your own order:</b> press <b>Arrange</b>, then drag a folder to a new spot. On a phone, press and drag with your finger, or use the ‹ › arrows. Press <b>Done</b> when finished.</li>
+      <li><b>To put them in your own order on a computer:</b> hold the left mouse button on a folder and drag it to a new spot. A normal click still opens the folder.</li>
+      <li><b>On a phone or tablet:</b> press <b>Arrange</b>, then press and drag a folder with your finger, or use the ‹ › arrows. Press <b>Done</b> when finished.</li>
       <li>Your order is saved to your login, so it is the same on your phone and computer. Other people keep their own order. <b>Reset</b> puts the folders back the usual way.</li>
       <li>The same works for subfolders inside a folder.</li>
     </ol>` },
