@@ -544,3 +544,18 @@ ol.steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 14
   .guide-item summary { padding: 14px; }
   .guide-body { padding: 0 14px 14px; }
 }
+
+/* Username sign-in */
+.pw-form { display: grid; gap: 12px; text-align: left; margin-top: 6px; }
+.pw-form .btn.primary { justify-content: center; height: 42px; font-size: 15px; }
+.pw-wrap { position: relative; display: block; }
+.pw-wrap .input { width: 100%; padding-right: 40px; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: none; background: none; color: var(--muted); padding: 6px; cursor: pointer; display: flex; }
+.auth-card .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; margin: 16px 0; }
+.auth-card .or::before, .auth-card .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.auth-card .google-btn { width: 100%; justify-content: center; }
+button.user-chip { border: none; background: none; padding: 4px 6px; border-radius: 10px; cursor: pointer; font: inherit; color: inherit; text-align: left; }
+button.user-chip:hover { background: var(--brand-soft); }
+.login-card { display: grid; gap: 10px; background: var(--brand-soft); border-radius: 12px; padding: 14px; }
+.login-card > div { display: grid; gap: 2px; }
+.login-card b { font-size: 16px; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

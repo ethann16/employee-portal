@@ -20,6 +20,14 @@ const STATUSES = {
 };
 
 const appEl = document.getElementById("app");
+// Username accounts sign in as <username>@LOGIN_DOMAIN. ".invalid" can never receive mail.
+const LOGIN_DOMAIN = "users.imes.invalid";
+// Google sign-in is hidden. Opening the site with ?google=1 shows it again (emergency way in for the owner).
+const GOOGLE_FALLBACK = new URLSearchParams(location.search).has("google");
+const USERNAME_RX = /^[a-z0-9][a-z0-9._-]{2,29}$/;
+const MANAGE_USERS_URL = `${SUPABASE_URL}/functions/v1/manage-users`;
+// What to show for a person: their username, or their Google email.
+const accountOf = (p) => (p?.username ? `Username: ${p.username}` : p?.email || "");
 
 // On phones, tables show as cards; each cell gets its column name as a label.
 function labelTables() {
@@ -114,6 +122,8 @@ const fileIcon = (ext) => `<div class="file-icon ft-${fileKind(ext)}">${esc(ext 
 const badge = (key, label) => `<span class="badge b-${esc(key)}">${esc(label)}</span>`;
 
 const ICONS = {
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m17 6 2 2"/><path d="m15 8 2 2"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
@@ -422,7 +432,7 @@ function showHistory(doc) {
   const m = openModal(`
     <div class="modal-head">${icon("history")}<h2>Version history: ${esc(doc.title)}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
     <div class="modal-body" style="padding:0">
-      ${isAdmin ? `<div class="preview-note">Submitted by ${esc(doc.owner?.full_name || "")} (${esc(doc.owner?.email || "")}). Every upload is kept; older versions are never overwritten.</div>` : `<div class="preview-note">Every upload is kept. Older versions are never overwritten.</div>`}
+      ${isAdmin ? `<div class="preview-note">Submitted by ${esc(doc.owner?.full_name || "")} (${esc(accountOf(doc.owner))}). Every upload is kept; older versions are never overwritten.</div>` : `<div class="preview-note">Every upload is kept. Older versions are never overwritten.</div>`}
       <div class="table-wrap"><table class="data">
         <thead><tr><th>Version</th><th>File</th><th>Size</th><th>Uploaded</th><th>Note</th><th></th></tr></thead>
         <tbody>${doc.versions.map((v) => `
@@ -458,12 +468,13 @@ function topbar() {
     <div class="spacer"></div>
     ${liveHtml()}
     <button class="btn ghost sm" id="app-btn" title="Phone app and notifications">${icon(p.role === "admin" ? "bell" : "mobile")}<span class="hide-sm">${p.role === "admin" ? "Alerts" : "Get the app"}</span><span class="dot ${pushState.on ? "on" : ""}" id="push-dot"></span></button>
-    <div class="user-chip">${avatarHtml(p)}<div class="user-meta"><div class="name">${esc(p.full_name || p.email)}</div><div class="role">${p.role === "admin" ? "Administrator" : "Employee"}</div></div></div>
+    <button class="user-chip" id="account-btn" title="My account">${avatarHtml(p)}<div class="user-meta"><div class="name">${esc(p.full_name || accountOf(p))}</div><div class="role">${p.role === "admin" ? "Administrator" : "Employee"}</div></div></button>
     <button class="btn ghost sm" id="signout" title="Sign out">${icon("logout")}<span class="hide-sm">Sign out</span></button>
   </header>`;
 }
 function bindTopbar() {
   $("#signout").addEventListener("click", signOut);
+  $("#account-btn").addEventListener("click", openAccountDialog);
   $("#app-btn").addEventListener("click", openAppDialog);
   refreshPushState();
 }
@@ -596,19 +607,43 @@ function renderSignIn() {
   appEl.innerHTML = `<div class="center-screen"><div class="card auth-card">
     <div class="brand-logo"><img src="icons/icon-192.png" alt=""></div>
     <h1>${esc(COMPANY_NAME)}</h1>
-    <p>Upload your spreadsheets and documents securely. Sign in with your Google account to continue.</p>
-    <button class="btn google-btn" id="google">${GOOGLE_G} Continue with Google</button>
-    <div class="auth-foot">New here? After your first sign-in, an administrator will approve your account.</div>
+    <p>Sign in to upload and manage your files.</p>
+    <form id="pw-form" class="pw-form" autocomplete="on">
+      <label class="field"><span>Username</span><input class="input" name="username" id="pw-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+      <label class="field"><span>Password</span><span class="pw-wrap"><input class="input" name="password" id="pw-pass" type="password" autocomplete="current-password" required><button type="button" class="pw-eye" id="pw-eye" aria-label="Show password">${icon("eye")}</button></span></label>
+      <div class="danger-text small" id="pw-err" hidden></div>
+      <button class="btn primary" id="pw-go" type="submit">Sign in</button>
+    </form>
+    ${GOOGLE_FALLBACK ? `<div class="or"><span>or</span></div><button class="btn google-btn" id="google">${GOOGLE_G} Continue with Google</button>` : ""}
+    <div class="auth-foot">No account yet, or forgot your password? Ask your administrator.</div>
   </div></div>`;
-  $("#google").addEventListener("click", signIn);
+  $("#google")?.addEventListener("click", signIn);
+  $("#pw-eye").addEventListener("click", () => { const i = $("#pw-pass"); i.type = i.type === "password" ? "text" : "password"; });
+  $("#pw-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = $("#pw-user").value.trim().toLowerCase(), password = $("#pw-pass").value;
+    const err = $("#pw-err"), go = $("#pw-go");
+    err.hidden = true;
+    if (!raw || !password) return;
+    const email = raw.includes("@") ? raw : `${raw}@${LOGIN_DOMAIN}`;
+    go.disabled = true; go.textContent = "Signing in…";
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) {
+      go.disabled = false; go.textContent = "Sign in";
+      err.textContent = /invalid login|invalid credentials/i.test(error.message) ? "Wrong username or password." : error.message;
+      err.hidden = false;
+      return;
+    }
+    route();
+  });
 }
 
 function renderStatusScreen(status) {
   state.view = "status";
   const p = state.profile;
   const content = {
-    pending: { ic: "clock", title: "Waiting for approval", text: `You're signed in as <b>${esc(p?.email)}</b>. An administrator needs to approve your account before you can upload files. This page will update automatically once you're approved.` },
-    disabled: { ic: "ban", title: "Access disabled", text: `The account <b>${esc(p?.email)}</b> no longer has access to this portal. Contact your administrator if you think this is a mistake.` },
+    pending: { ic: "clock", title: "Waiting for approval", text: `You're signed in as <b>${esc(p?.username || p?.email)}</b>. An administrator needs to approve your account before you can upload files. This page will update automatically once you're approved.` },
+    disabled: { ic: "ban", title: "Access disabled", text: `The account <b>${esc(p?.username || p?.email)}</b> no longer has access to this portal. Contact your administrator if you think this is a mistake.` },
     error: { ic: "ban", title: "Something went wrong", text: `We couldn't load your account. Check that the database setup (supabase/schema.sql) has been run, then try again.` },
   }[status] || {};
   appEl.innerHTML = `<div class="center-screen"><div class="card auth-card">
@@ -669,7 +704,7 @@ function docTableHtml(rows, { admin = true, showMonth = true, showCategory = tru
     }
     const v = d.latest;
     return `${groupRow}<tr class="${state.flash.has(d.id) ? "flash" : ""}">
-      ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(d.owner?.email || "")}</div></div></div></td>` : ""}
+      ${admin ? `<td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>` : ""}
       <td><div class="doc-cell">${fileIcon(v?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(v?.original_filename || "Upload incomplete")}${v ? ` · ${fmtSize(v.size_bytes)}` : ""}</div>${v?.note ? `<div class="small muted" style="margin-top:2px">“${esc(v.note)}”</div>` : ""}${!admin && d.admin_note ? `<div class="small" style="margin-top:2px;color:var(--amber)">Admin: ${esc(d.admin_note)}</div>` : ""}</div></div></td>
       ${showMonth ? `<td class="nowrap">${esc(monthShort(monthKeyOf(d.period_month)))}</td>` : ""}
       ${showCategory ? `<td>${catChip(d.category)}</td>` : ""}
@@ -1139,8 +1174,9 @@ function renderAdminTab() {
     $("#sub-table").addEventListener("change", onStatusChange);
     renderSubmissionsTable();
   } else if (state.tab === "employees") {
-    body.innerHTML = `<section class="card"><div class="card-head"><h2>Employees</h2><span class="small muted">Anyone who signs in with Google appears here. Approve the people who should have access.</span></div><div class="table-wrap" id="emp-table"></div></section>`;
+    body.innerHTML = `<section class="card"><div class="card-head"><div><h2>Employees</h2><span class="small muted">Create a username and password for each person or role (for example Bookkeeper or POs). Only people with a login can get in.</span></div><button class="btn primary" id="emp-create">${icon("plus")} Create login</button></div><div class="table-wrap" id="emp-table"></div></section>`;
     $("#emp-table").addEventListener("click", onEmployeeAction);
+    $("#emp-create").addEventListener("click", () => openLoginForm());
     renderEmployeesPanel();
   } else {
     body.innerHTML = `<section class="card"><div class="card-head"><h2>Trash</h2><span class="small muted">Deleted documents stay here (with all versions) until you restore them or delete them forever.</span></div><div class="table-wrap" id="trash-table"></div></section>`;
@@ -1261,7 +1297,7 @@ function filteredDocs() {
   if (f.type) rows = rows.filter((d) => d.latest && fileKind(d.latest.file_ext) === f.type);
   if (f.from) rows = rows.filter((d) => d.latest && localDay(d.latest.uploaded_at) >= f.from);
   if (f.to) rows = rows.filter((d) => d.latest && localDay(d.latest.uploaded_at) <= f.to);
-  if (q) rows = rows.filter((d) => [d.title, d.category, d.owner?.full_name, d.owner?.email, ...d.versions.map((v) => v.original_filename)].some((s) => (s || "").toLowerCase().includes(q)));
+  if (q) rows = rows.filter((d) => [d.title, d.category, d.owner?.full_name, d.owner?.email, d.owner?.username, ...d.versions.map((v) => v.original_filename)].some((s) => (s || "").toLowerCase().includes(q)));
   return sortDocs(rows);
 }
 
@@ -1886,13 +1922,13 @@ const GUIDE = [
     <ol class="steps">
       <li><b>Put the portal on your phone.</b> Open More → <b>Phone app and alerts</b> and follow the steps for your phone.</li>
       <li><b>Turn on alerts</b> in the same place, so you hear about new uploads and new people.</li>
-      <li><b>Send the link to your employees:</b> <span class="mono">ethann16.github.io/employee-portal</span>. They sign in with Google.</li>
-      <li><b>Approve them</b> in More → <b>Employees</b>. Nobody sees anything until you approve them.</li>
+      <li><b>Make logins</b> in More → <b>Employees</b> → <b>Create login</b> (for example "bookkeeper" or "pos"). Press <b>Copy</b> and send the details to the person. The website is <span class="mono">ethann16.github.io/employee-portal</span>.</li>
       <li><b>Add your permits</b> (Mayor's permit, PhilGEPS certificate, tax clearance…) in More → <b>Permits</b> so you get reminders before they expire.</li>
     </ol>` },
   { id: "start-emp", for: "employee", ic: "flag", title: "Getting started", go: null, body: `
     <ol class="steps">
-      <li><b>Sign in with Google.</b> The first time, you'll see "Waiting for approval". Your administrator approves you, then the page opens by itself.</li>
+      <li><b>Sign in</b> with the username and password your administrator gave you.</li>
+      <li><b>Change your password:</b> tap your name at the top → <b>My account</b>.</li>
       <li><b>Put the portal on your phone</b> (optional): tap <b>Get the app</b> (the phone icon at the top).</li>
       <li><b>Upload your first file</b> in <b>My files</b> (see below).</li>
     </ol>` },
@@ -1976,12 +2012,14 @@ const GUIDE = [
       <li class="admin-only">You get reminders 30, 14, 7, 3 and 1 days before, and every Monday after it expires.</li>
       <li class="emp-only">Employees can view and download them; only the administrator can change them.</li>
     </ul>` },
-  { id: "employees", for: "admin", ic: "users", title: "Approve or remove an employee", go: "employees", body: `
+  { id: "employees", for: "admin", ic: "users", title: "Create logins and manage employees", go: "employees", body: `
     <ol class="steps">
-      <li>The employee opens the portal link and signs in with Google.</li>
-      <li>You get an alert. Open More → <b>Employees</b> and press <b>Approve</b> (or <b>Deny</b>).</li>
-      <li>When someone leaves, press <b>Disable</b>. Their files stay. <b>Make admin</b> gives a trusted person the same access as you.</li>
-    </ol>` },
+      <li>Open More → <b>Employees</b> → <b>Create login</b>.</li>
+      <li>Type the name to show (e.g. <i>Bookkeeper</i>). The username fills in by itself and a password is suggested.</li>
+      <li>Press <b>Create login</b>, then <b>Copy</b>, and send it to the person by Messenger or Viber.</li>
+      <li>Forgot password? Press <b>Reset password</b> on their row.</li>
+    </ol>
+    <p>When someone leaves, press <b>Disable</b>. Their files stay. <b>Make admin</b> gives a trusted person the same access as you.</p>` },
   { id: "phone", for: "all", ic: "bell", title: "Phone app and notifications", go: "app", body: `
     <ol class="steps">
       <li><b>iPhone:</b> open the portal in <b>Safari</b> → Share → <b>Add to Home Screen</b>. Open it from the new IMES icon.</li>
@@ -2002,6 +2040,7 @@ const GUIDE = [
       <dt>Which files can I upload?</dt><dd>Excel (.xlsx, .xls, .xlsm), CSV, PDF, Word, TXT and pictures (PNG, JPG), up to 50 MB each.</dd>
       <dt>Who can see my files?</dt><dd>You and the administrators. Other employees can't.</dd>
       <dt>Do I need to fill in every box?</dt><dd>No. Only boxes without <span class="opt">(optional)</span> are needed.</dd>
+      <dt>I forgot my password.</dt><dd>Ask the administrator to press <b>Reset password</b> for your username.</dd>
       <dt>The page looks old after an update.</dt><dd>Close the app or tab and open it again.</dd>
     </dl>` },
 ];
@@ -2313,7 +2352,7 @@ async function downloadBackup() {
     zip.file("logbook.csv", csvText(...logbookCsv(state.logbook)));
     zip.file("directory.csv", csvText(["Name", "Kind", "Contact person", "Phone", "Email", "City", "Address", "TIN", "Notes"], state.contacts.map((c) => [c.name, c.kind, c.contact_person, c.phone, c.email, c.city, c.address, c.tin, c.notes])));
     zip.file("permits.csv", csvText(...permitsCsv()));
-    zip.file("employees.csv", csvText(["Name", "Email", "Role", "Access", "First sign-in"], state.profiles.map((p) => [p.full_name, p.email, p.role, p.status, p.created_at])));
+    zip.file("employees.csv", csvText(["Name", "Email or username", "Role", "Access", "First sign-in"], state.profiles.map((p) => [p.full_name, p.username || p.email, p.role, p.status, p.created_at])));
     zip.file("README.txt", `${COMPANY_NAME} portal backup, ${day}\r\n\r\nfiles/ holds every uploaded file, sorted by month and folder. Older versions end in "v1", "v2" and so on.\r\nThe .csv files open in Excel.\r\n`);
     let done = 0, failed = 0;
     for (const { d, v } of files) {
@@ -2353,9 +2392,10 @@ function renderEmployeesPanel() {
         p.status === "disabled" ? `<button class="btn sm" data-emp="approve" data-id="${p.id}">Re-enable</button>` : "",
         p.status !== "disabled" ? `<button class="btn sm" data-emp="disable" data-id="${p.id}">${p.status === "pending" ? "Deny" : "Disable"}</button>` : "",
         p.status === "active" ? `<button class="btn sm ghost" data-emp="${p.role === "admin" ? "demote" : "promote"}" data-id="${p.id}">${p.role === "admin" ? "Remove admin" : "Make admin"}</button>` : "",
+        p.username ? `<button class="btn sm ghost" data-emp="password" data-id="${p.id}">${icon("key")} Reset password</button>` : "",
       ].join(" ");
       return `<tr>
-        <td><div class="person">${avatarHtml(p)}<div><div>${esc(p.full_name || "")}</div><div class="email">${esc(p.email)}</div></div></div></td>
+        <td><div class="person">${avatarHtml(p)}<div><div>${esc(p.full_name || "")}</div><div class="email">${esc(accountOf(p))}</div></div></div></td>
         <td>${badge(p.role, p.role === "admin" ? "Admin" : "Employee")}</td>
         <td>${badge(p.status, { pending: "Waiting for approval", active: "Active", disabled: "Disabled" }[p.status])}</td>
         <td>${n}</td>
@@ -2369,7 +2409,8 @@ async function onEmployeeAction(e) {
   if (!b) return;
   const p = state.profiles.find((x) => x.id === b.dataset.id);
   const act = b.dataset.emp;
-  const name = esc(p.full_name || p.email);
+  const name = esc(p.full_name || p.username || p.email);
+  if (act === "password") return openLoginForm(p);
   let patch;
   if (act === "approve") patch = { status: "active" };
   else if (act === "disable") {
@@ -2386,6 +2427,117 @@ async function onEmployeeAction(e) {
   await loadData(); updateAdmin();
 }
 
+// ---------- Username logins ----------
+function makePassword() {
+  const words = ["mango", "river", "pencil", "tiger", "cloud", "basket", "orange", "rocket", "island", "garden", "silver", "window", "coconut", "jeepney", "harbor", "lantern"];
+  const r = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+  return `${words[r(words.length)]}-${words[r(words.length)]}-${100 + r(900)}`;
+}
+
+async function callManageUsers(payload) {
+  const { data: { session } } = await sb.auth.getSession();
+  const res = await fetch(MANAGE_USERS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session?.access_token || ""}` },
+    body: JSON.stringify(payload),
+  }).catch(() => null);
+  if (!res) throw new Error("Couldn't reach the server. Check your internet connection.");
+  const out = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error("The account manager isn't set up on Supabase yet (README step 5c).");
+  if (!res.ok || out.error) throw new Error(out.error || `Server error ${res.status}`);
+  return out;
+}
+
+// Create a username login, or (with person) set a new password for one.
+function openLoginForm(person = null) {
+  const pw = makePassword();
+  const m = openModal(`
+    <div class="modal-head">${icon("key")}<h2>${person ? `New password for ${esc(person.full_name || person.username)}` : "Create a login"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body"><form id="lg-form" class="stack" autocomplete="off">
+      ${person ? `<p class="small muted" style="margin:0">Username: <b>${esc(person.username)}</b>. The old password stops working once you save.</p>` : `
+      <label class="field"><span>Name shown in the portal</span><input class="input" name="full_name" maxlength="100" placeholder="e.g. Bookkeeper, Purchase Orders, Juan (Deliveries)" required></label>
+      <label class="field"><span>Username</span><input class="input" name="username" maxlength="30" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. bookkeeper" required>
+        <span class="small faint">Small letters and numbers, no spaces. You can use . _ or -</span></label>`}
+      <label class="field"><span>Password</span><span class="pw-wrap"><input class="input" name="password" value="${esc(pw)}" minlength="8" maxlength="72" autocomplete="new-password" required><button type="button" class="pw-eye" id="lg-new" title="Make another password">${icon("refresh")}</button></span>
+        <span class="small faint">At least 8 characters. We suggest an easy-to-type one; they can change it later.</span></label>
+      ${person ? "" : `<label class="field"><span>Access</span><select class="select" name="role"><option value="employee">Employee (uploads, logbook, directory)</option><option value="admin">Administrator (sees everything)</option></select></label>`}
+      <div class="danger-text small" id="lg-err" hidden></div>
+    </form></div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lg-save">${person ? "Save new password" : "Create login"}</button></div>`, "medium");
+  const f = $("#lg-form", m.el);
+  if (!person) f.username.addEventListener("input", () => { f.username.value = f.username.value.toLowerCase().replace(/\s+/g, ""); });
+  if (!person) f.full_name.addEventListener("input", () => { if (!f.username.dataset.touched) f.username.value = f.full_name.value.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 30); });
+  if (!person) f.username.addEventListener("keydown", () => (f.username.dataset.touched = "1"));
+  $("#lg-new", m.el).addEventListener("click", () => { f.password.value = makePassword(); });
+  f.addEventListener("submit", (e) => { e.preventDefault(); $("#lg-save", m.el).click(); });
+  $("#lg-save", m.el).addEventListener("click", async () => {
+    const err = $("#lg-err", m.el), btn = $("#lg-save", m.el);
+    err.hidden = true;
+    const password = f.password.value;
+    const username = person ? person.username : f.username.value.trim().toLowerCase();
+    const problem = !person && !f.full_name.value.trim() ? "Type the name to show." : !USERNAME_RX.test(username) ? "Usernames are 3 to 30 small letters or numbers, with no spaces." : password.length < 8 ? "The password needs at least 8 characters." : "";
+    if (problem) { err.textContent = problem; err.hidden = false; return; }
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      if (person) await callManageUsers({ action: "set_password", user_id: person.id, password });
+      else await callManageUsers({ action: "create", username, full_name: f.full_name.value.trim(), password, role: f.role.value });
+    } catch (e2) {
+      err.textContent = e2.message; err.hidden = false; btn.disabled = false; btn.textContent = person ? "Save new password" : "Create login";
+      return;
+    }
+    m.close();
+    showLoginDetails(username, password, !person);
+    await loadData(); updateAdmin();
+  });
+}
+
+function showLoginDetails(username, password, isNew) {
+  const link = location.origin + location.pathname;
+  const text = `${COMPANY_NAME} portal\n${link}\nUsername: ${username}\nPassword: ${password}`;
+  const m = openModal(`
+    <div class="modal-head">${icon("check")}<h2>${isNew ? "Login created" : "Password changed"}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body">
+      <p style="margin-top:0">Give these details to the person who will use this login. You won't see the password again.</p>
+      <div class="login-card"><div><span class="muted small">Website</span><b>${esc(link)}</b></div><div><span class="muted small">Username</span><b>${esc(username)}</b></div><div><span class="muted small">Password</span><b>${esc(password)}</b></div></div>
+    </div>
+    <div class="modal-foot"><button class="btn" id="lg-copy">${icon("copy")} Copy</button><button class="btn primary" data-close>Done</button></div>`, "medium");
+  $("#lg-copy", m.el).addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copied. Paste it in Messenger or Viber.", "success"); } catch { toast("Couldn't copy. Write the details down instead.", "error"); }
+  });
+}
+
+// My account: name, how you sign in, and (for username logins) change password.
+function openAccountDialog() {
+  const p = state.profile;
+  const m = openModal(`
+    <div class="modal-head">${icon("users")}<h2>My account</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body stack">
+      <div class="person">${avatarHtml(p)}<div><div><b>${esc(p.full_name || "")}</b></div><div class="email">${esc(accountOf(p))} · ${p.role === "admin" ? "Administrator" : "Employee"}</div></div></div>
+      ${p.username ? `<form id="ac-form" class="stack" autocomplete="on">
+        <input type="text" name="username" value="${esc(p.username)}" autocomplete="username" hidden>
+        <div class="section-mini">Change my password</div>
+        <label class="field"><span>New password</span><span class="pw-wrap"><input class="input" name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required><button type="button" class="pw-eye" id="ac-eye" aria-label="Show password">${icon("eye")}</button></span></label>
+        <label class="field"><span>Type it again</span><input class="input" name="password2" type="password" autocomplete="new-password" required></label>
+        <div class="danger-text small" id="ac-err" hidden></div>
+      </form>` : `<p class="small muted" style="margin:0">You sign in with Google, so your password is your Google password. Change it in your Google account.</p>`}
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Close</button>${p.username ? `<button class="btn primary" id="ac-save">Save new password</button>` : ""}</div>`, "medium");
+  if (!p.username) return;
+  const f = $("#ac-form", m.el);
+  $("#ac-eye", m.el).addEventListener("click", () => { const t = f.password.type === "password" ? "text" : "password"; f.password.type = t; f.password2.type = t; });
+  f.addEventListener("submit", (e) => { e.preventDefault(); $("#ac-save", m.el).click(); });
+  $("#ac-save", m.el).addEventListener("click", async () => {
+    const err = $("#ac-err", m.el), btn = $("#ac-save", m.el);
+    err.hidden = true;
+    const problem = f.password.value.length < 8 ? "Use at least 8 characters." : f.password.value !== f.password2.value ? "The two passwords don't match." : "";
+    if (problem) { err.textContent = problem; err.hidden = false; return; }
+    btn.disabled = true;
+    const { error } = await sb.auth.updateUser({ password: f.password.value });
+    if (error) { err.textContent = /different from the old/i.test(error.message) ? "That's your current password. Choose a new one." : error.message; err.hidden = false; btn.disabled = false; return; }
+    m.close(); toast("Password changed", "success");
+  });
+}
+
 // ---------- Trash tab ----------
 function renderTrashPanel() {
   const wrap = $("#trash-table");
@@ -2394,7 +2546,7 @@ function renderTrashPanel() {
   if (!rows.length) { wrap.innerHTML = `<div class="empty">${icon("trash")}<div>The trash is empty.</div></div>`; return; }
   wrap.innerHTML = `<table class="data"><thead><tr><th>Employee</th><th>Document</th><th>Versions</th><th>Deleted</th><th></th></tr></thead><tbody>
     ${rows.map((d) => `<tr>
-      <td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(d.owner?.email || "")}</div></div></div></td>
+      <td><div class="person">${avatarHtml(d.owner)}<div><div>${esc(d.owner?.full_name || "")}</div><div class="email">${esc(accountOf(d.owner))}</div></div></div></td>
       <td><div class="doc-cell">${fileIcon(d.latest?.file_ext)}<div><div class="title">${esc(d.title)}</div><div class="file">${esc(d.latest?.original_filename || "")}</div></div></div></td>
       <td>${d.versions.length}</td>
       <td class="nowrap">${fmtDate(d.deleted_at)}</td>

@@ -194,6 +194,17 @@ There is also a step-by-step **Guide** inside the portal: More → Guide for adm
 - **Updates:** the app always loads the latest version when online, so changes pushed to GitHub reach every phone automatically. No reinstall needed.
 - **How it works:** `supabase/003_notifications.sql` queues notifications from database triggers and a daily `pg_cron` job; the `send-notifications` Edge Function (`supabase/functions/send-notifications/index.ts`, deployed with *Verify JWT* off) sends them with web push. Its keys are created automatically on first use and stored in the private `push_config` table.
 
+## 5c. Username and password logins (free)
+
+The sign-in page uses usernames and passwords only. The administrator creates logins such as *bookkeeper* or *pos*. It uses Supabase's built-in password sign-in, which is included in the free plan. Google sign-in is hidden; adding `?google=1` to the link shows it again as an emergency way in. To switch Google off completely, turn off the Google provider in Supabase → Authentication → Sign In / Providers (only after the administrator has a working username login).
+
+One-time setup:
+1. Supabase → **SQL Editor**: run `supabase/005_usernames.sql`.
+2. Supabase → **Edge Functions** → **Deploy a new function** → **Via Editor**. Name it `manage-users`, paste `supabase/functions/manage-users/index.ts`, deploy, then in its **Details** turn **Verify JWT** off. (The function checks itself that the caller is an active administrator.)
+3. Supabase → **Authentication** → **Sign In / Providers** → **Email**: make sure it is enabled.
+
+Everyday use: More → Employees → **Create login**. Usernames sign in as `<username>@users.imes.invalid` behind the scenes; that address can never receive mail, so passwords are reset by the administrator (**Reset password**), and people change their own under **My account** (tap your name at the top).
+
 ## 6. Files in this project
 
 ```
@@ -207,6 +218,8 @@ supabase/002_months_and_logbook.sql  update for months, folders, the logbook and
 supabase/004_philgeps.sql          bid dates, withheld tax, permits and their reminders
 supabase/003_notifications.sql     phone notifications: subscriptions, outbox, triggers, daily reminder
 supabase/functions/send-notifications/index.ts   Edge Function that sends the notifications
+supabase/005_usernames.sql         username logins (Bookkeeper, POs, ...)
+supabase/functions/manage-users/index.ts   Edge Function: admin creates logins and resets passwords
 manifest.webmanifest, sw.js, icons/   make the site installable as a phone app
 privacy.html                       privacy policy shown on the Google sign-in screen
 .github/workflows/keep-supabase-awake.yml   keeps the free project from pausing
