@@ -2551,10 +2551,24 @@ async function showSheetImport(m, file) {
   const XLSX = await import(SHEETJS_URL);
   const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
   const body = $("#imp-body", m.el), foot = $("#imp-foot", m.el);
-  const st = { sheet: wb.SheetNames[0], headerRow: 0, map: {}, type: state.lbFilters.type || "Procurement", rows: [] };
+  const ALL = "__all__";
+  const multi = wb.SheetNames.length > 1;
+  // With several tabs, start with "All tabs" so nothing is missed.
+  const st = { sheet: multi ? ALL : wb.SheetNames[0], headerRow: 0, map: {}, type: state.lbFilters.type || "Procurement", rows: [] };
   st.baseType = st.type;
 
+  // Every tab on its own: its own header row, column matches and type.
+  const analyzeTab = (name) => {
+    const saved = { sheet: st.sheet, headerRow: st.headerRow, map: st.map, type: st.type, headers: st.headers, rows: st.rows };
+    st.sheet = name; loadSheet();
+    const recs = st.rows.map(toRecord).filter(isUseful);
+    const out = { name, type: st.type, records: recs, matched: Object.keys(st.map).length };
+    Object.assign(st, saved);
+    return out;
+  };
+
   const loadSheet = () => {
+    if (st.sheet === ALL) { st.headers = []; st.rows = []; st.map = {}; return; }
     const all = XLSX.utils.sheet_to_json(wb.Sheets[st.sheet], { header: 1, raw: true, defval: "", blankrows: false });
     // Header row = the first of the top 15 rows that names the most known columns.
     let best = 0, bestScore = -1;
@@ -2590,25 +2604,32 @@ async function showSheetImport(m, file) {
     return rec;
   };
 
+  const isUseful = (r) => r.agency || r.supplier || r.school || r.description || r.amount != null || r.reference_no || r.philgeps_ref;
+
   const render = () => {
-    const recs = st.rows.map(toRecord);
-    const useful = recs.filter((r) => r.agency || r.supplier || r.school || r.description || r.amount != null || r.reference_no || r.philgeps_ref);
+    const allMode = st.sheet === ALL;
+    const tabs = allMode ? wb.SheetNames.map(analyzeTab) : [];
+    const useful = allMode ? tabs.flatMap((t) => t.records) : st.rows.map(toRecord).filter(isUseful);
     st.records = useful;
     const colOpts = (key) => `<option value="">(skip)</option>${st.headers.map((h, i) => `<option value="${i}" ${st.map[key] === i ? "selected" : ""}>${esc(h)}</option>`).join("")}`;
     body.innerHTML = `
       <div class="imp-top">
-        <div><b>${esc(file.name)}</b> <span class="muted small">· ${st.rows.length} rows found${wb.SheetNames.length > 1 ? "" : ""}</span></div>
+        <div><b>${esc(file.name)}</b> <span class="muted small">· ${allMode ? `${wb.SheetNames.length} tabs` : `${st.rows.length} rows found`}</span></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
-          ${wb.SheetNames.length > 1 ? `<label class="field">Sheet<select class="select" id="imp-sheet">${wb.SheetNames.map((n) => `<option ${n === st.sheet ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
+          ${multi ? `<label class="field">Sheet (tab)<select class="select" id="imp-sheet"><option value="${ALL}" ${allMode ? "selected" : ""}>All tabs (${wb.SheetNames.length})</option>${wb.SheetNames.map((n) => `<option value="${esc(n)}" ${n === st.sheet ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
           <label class="field">Type for rows without one<select class="select" id="imp-type">${LB_TYPES.map((t) => `<option ${t === st.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         </div>
       </div>
+      ${allMode ? `<div class="section-mini">Tabs in this file</div>
+      <div class="table-wrap"><table class="data"><thead><tr><th>Tab</th><th>Type for rows without one</th><th class="num">Entries to add</th><th></th></tr></thead><tbody>
+        ${tabs.map((t) => `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge lb-${slug(t.type)}">${esc(t.type)}</span></td><td class="num">${t.records.length}</td><td class="small muted">${t.records.length ? `${t.matched} columns matched` : "Skipped: nothing to import"}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}
       <div class="section-mini">Preview (first 5 of ${useful.length} entries to add)</div>
       <div class="table-wrap"><table class="data logbook"><thead><tr><th>Date</th><th>Type</th><th>Agency</th><th>Supplier</th><th>Reference</th><th>Description</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
         ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td>${esc(r.status)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
       </tbody></table></div>
-      <div class="section-mini">Match your columns to the logbook</div>
-      <div class="imp-map">${IMPORT_FIELDS.map(([k, label]) => `<label class="field"><span>${esc(label)}</span><select class="select" data-map="${k}">${colOpts(k)}</select></label>`).join("")}</div>`;
+      ${allMode ? `<p class="small muted" style="margin:12px 0 0">Columns are matched automatically on every tab, and a tab named "Collections", "Procurement", "Bids"… sets the type of its rows. To check or change the column matches of one tab, pick that tab in <b>Sheet (tab)</b>.</p>` : `<div class="section-mini">Match your columns to the logbook</div>
+      <div class="imp-map">${IMPORT_FIELDS.map(([k, label]) => `<label class="field"><span>${esc(label)}</span><select class="select" data-map="${k}">${colOpts(k)}</select></label>`).join("")}</div>`}`;
     foot.innerHTML = `<button class="btn" data-close>Cancel</button><button class="btn primary" id="imp-go" ${useful.length ? "" : "disabled"}>${icon("plus")} Add ${useful.length} entr${useful.length === 1 ? "y" : "ies"}</button>`;
     $("#imp-sheet", m.el)?.addEventListener("change", (e) => { st.sheet = e.target.value; loadSheet(); render(); });
     $("#imp-type", m.el).addEventListener("change", (e) => { st.type = st.baseType = e.target.value; render(); });
@@ -2628,7 +2649,7 @@ async function showSheetImport(m, file) {
     }
     if (added) {
       m.close();
-      toast(`Added ${added} logbook entr${added === 1 ? "y" : "ies"} from ${file.name}`, "success");
+      toast(`Added ${added} logbook entr${added === 1 ? "y" : "ies"} from ${file.name}${st.sheet === ALL ? ` (${wb.SheetNames.length} tabs)` : ""}`, "success");
       Object.assign(state.lbFilters, { month: "", view: "" });
       await loadData(); refreshView();
     }
@@ -2724,6 +2745,7 @@ const GUIDE = [
     <p>No need to type everything. In <b>Logbook</b>, press <b>Import</b>:</p>
     <ul class="plain">
       <li><b>Excel or CSV list:</b> every row becomes an entry. Check the preview, fix any column that matched wrongly, then press <b>Add … entries</b>.</li>
+      <li><b>Excel file with several tabs:</b> all tabs are imported together (empty tabs are skipped). To bring in just one tab, or fix its column matches, pick it in <b>Sheet (tab)</b>.</li>
       <li><b>PhilGEPS bid notice (PDF):</b> a new Bid opens with the reference number, agency, ABC, deadline and opening already filled in. Check it, then press <b>Add entry</b>.</li>
       <li><b>Notice open on the PhilGEPS website?</b> Select all the text, copy, and paste it under "Or paste the bid notice text".</li>
     </ul>
