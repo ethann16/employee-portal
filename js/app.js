@@ -60,6 +60,9 @@ const state = {
   myMonth: "",
   monthNav: { year: new Date().getFullYear(), month: null, category: null, sub: "" },
   subfolders: [],
+  prefs: {},
+  prefsDb: false,
+  arrange: null,
   lbFilters: { month: "", type: "", status: "", person: "", q: "", view: "" },
   ctFilters: { kind: "", q: "" },
   lastMonth: "",
@@ -130,6 +133,10 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  left: '<path d="m15 6-6 6 6 6"/>',
+  right: '<path d="m9 6 6 6-6 6"/>',
+  grip: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  sort: '<path d="M7 4v16"/><path d="m3 16 4 4 4-4"/><path d="M17 20V4"/><path d="m13 8 4-4 4 4"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17v.01"/>',
   upload: '<path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
@@ -303,6 +310,7 @@ async function loadData() {
     return { ...d, versions, latest: versions[0] || null };
   });
   if (profRes.data) state.profiles = profRes.data;
+  if (!state.prefsLoaded) { state.prefsLoaded = true; await loadPrefs(); }
 }
 
 function scheduleRefresh() {
@@ -709,6 +717,151 @@ const subChildren = (category, parent) => subPaths(category).filter((p) => paren
 const inSub = (d, sub) => !sub || d.subfolder === sub || (d.subfolder || "").startsWith(sub + "/");
 const subLabel = (p) => p.split("/").join(" › ");
 const subOptions = (category, selected = "") => `<option value="">(no subfolder)</option>${subPaths(category).map((p) => `<option value="${esc(p)}" ${p === selected ? "selected" : ""}>${esc(subLabel(p))}</option>`).join("")}`;
+// ---------------------------------------------------------------------
+// Personal settings (folder order and sorting). Saved per login in the
+// user_prefs table, so phone and computer match; also kept on the device.
+// ---------------------------------------------------------------------
+const prefsKey = () => `imes-prefs-${state.profile?.id || "anon"}`;
+async function loadPrefs() {
+  try { state.prefs = JSON.parse(localStorage.getItem(prefsKey())) || {}; } catch { state.prefs = {}; }
+  const { data, error } = await sb.from("user_prefs").select("prefs").eq("user_id", state.profile.id).maybeSingle();
+  state.prefsDb = !error;
+  if (error) return console.warn("Personal settings are kept on this device only:", error.message);
+  if (data?.prefs && typeof data.prefs === "object") { state.prefs = data.prefs; localStorage.setItem(prefsKey(), JSON.stringify(state.prefs)); }
+  else if (Object.keys(state.prefs).length) savePrefs();
+}
+function savePrefs() {
+  localStorage.setItem(prefsKey(), JSON.stringify(state.prefs));
+  if (!state.prefsDb) return;
+  clearTimeout(state.prefsTimer);
+  state.prefsTimer = setTimeout(async () => {
+    const { error } = await sb.from("user_prefs").upsert({ user_id: state.profile.id, prefs: state.prefs, updated_at: new Date().toISOString() });
+    if (error) console.warn("Could not save personal settings:", error.message);
+  }, 700);
+}
+// Count how often a folder is opened or uploaded to ("Most used").
+function bumpFolderUse(path) {
+  if (!path) return;
+  const use = (state.prefs.folderUse ||= {});
+  use[path] = (use[path] || 0) + 1;
+  savePrefs();
+}
+
+const FOLDER_SORTS = { custom: "My order", az: "Name A to Z", za: "Name Z to A", files: "Most files", size: "Biggest size", used: "Most used", recent: "Recently updated" };
+const folderSort = () => FOLDER_SORTS[state.prefs?.folderSort] ? state.prefs.folderSort : "custom";
+
+// items: [{ name, path, files, size, recent }], ctx: "" for the top folders, or the parent's path.
+function sortFolders(items, ctx) {
+  const mode = folderSort();
+  const base = items.map((it, i) => ({ ...it, i }));
+  const tie = (a, b) => a.i - b.i;
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+  const use = state.prefs.folderUse || {};
+  if (mode === "az") return base.sort(byName);
+  if (mode === "za") return base.sort((a, b) => byName(b, a));
+  if (mode === "files") return base.sort((a, b) => b.files - a.files || tie(a, b));
+  if (mode === "size") return base.sort((a, b) => b.size - a.size || tie(a, b));
+  if (mode === "used") return base.sort((a, b) => (use[b.path] || 0) - (use[a.path] || 0) || tie(a, b));
+  if (mode === "recent") return base.sort((a, b) => (b.recent || "").localeCompare(a.recent || "") || tie(a, b));
+  const saved = state.prefs.folderOrder?.[ctx] || [];
+  const pos = (it) => { const k = saved.indexOf(it.name); return k < 0 ? saved.length + it.i : k; };
+  return base.sort((a, b) => pos(a) - pos(b) || tie(a, b));
+}
+function folderStats(docs) {
+  return {
+    files: docs.length,
+    size: docs.reduce((t, d) => t + (d.latest?.size_bytes || 0), 0),
+    recent: docs.map((d) => d.latest?.uploaded_at || d.updated_at).filter(Boolean).sort().pop() || "",
+  };
+}
+function saveFolderOrder(ctx, names) {
+  state.prefs.folderOrder ||= {};
+  state.prefs.folderOrder[ctx] = names;
+  state.prefs.folderSort = "custom";
+  savePrefs();
+}
+
+// Sort menu and Arrange button above a folder grid.
+function folderBarHtml(ctx, label) {
+  if (state.arrange === ctx) {
+    return `<div class="fold-bar arranging" role="status">
+      <div class="fold-tip">${icon("grip")}<span><b>Arrange folders:</b> drag a folder to a new spot, or use the arrows. Your order is saved for you on every device.</span></div>
+      <div class="fold-actions"><button class="btn sm ghost" data-arrange-reset>Reset</button><button class="btn sm primary" data-arrange-done>${icon("check")} Done</button></div>
+    </div>`;
+  }
+  return `<div class="fold-bar">
+    <div class="section-label" style="margin:0">${label}</div>
+    <div class="fold-actions">
+      <label class="fold-sort">${icon("sort")}<span class="small muted">Sort</span>
+        <select data-fold-sort aria-label="Sort folders">${Object.entries(FOLDER_SORTS).map(([k, v]) => `<option value="${k}" ${folderSort() === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+      </label>
+      <button class="btn sm" data-arrange="${esc(ctx)}" title="Drag folders into your own order">${icon("grip")} Arrange</button>
+    </div>
+  </div>`;
+}
+// Extra line on a folder card that explains the current sort.
+function sortHint(it) {
+  const mode = folderSort();
+  if (mode === "size") return ` · ${fmtSize(it.size)}`;
+  if (mode === "used") { const n = state.prefs.folderUse?.[it.path] || 0; return n ? ` · used ${n}×` : ""; }
+  return "";
+}
+// A card while arranging: not a link, has a grip and arrow buttons.
+function arrangeCardHtml(it, extraClass) {
+  return `<div class="cat-card arrange-card ${extraClass}" data-fold="${esc(it.name)}">
+    <div class="cat-icon">${icon("grip")}</div>
+    <div class="fold-name"><div class="cat-name">${esc(it.name)}</div></div>
+    <div class="fold-move"><button class="icon-btn" data-move="-1" title="Move earlier" aria-label="Move ${esc(it.name)} earlier">${icon("left")}</button><button class="icon-btn" data-move="1" title="Move later" aria-label="Move ${esc(it.name)} later">${icon("right")}</button></div>
+  </div>`;
+}
+// Drag to reorder with mouse, finger or pen (pointer events work on phones too).
+function bindArrange(grid, ctx) {
+  if (!grid || grid.dataset.bound) return;
+  grid.dataset.bound = "1";
+  const save = () => saveFolderOrder(ctx, [...grid.querySelectorAll("[data-fold]")].map((x) => x.dataset.fold));
+  let drag = null, scrollTimer = null;
+  grid.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-move]");
+    if (!b) return;
+    const card = b.closest("[data-fold]");
+    if (+b.dataset.move < 0 && card.previousElementSibling) card.previousElementSibling.before(card);
+    else if (+b.dataset.move > 0 && card.nextElementSibling) card.nextElementSibling.after(card);
+    save();
+    b.focus();
+  });
+  grid.addEventListener("pointerdown", (e) => {
+    const card = e.target.closest("[data-fold]");
+    if (!card || e.target.closest("button") || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    drag = { card, moved: false, y: e.clientY };
+    card.setPointerCapture(e.pointerId);
+    card.classList.add("dragging");
+  });
+  grid.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    drag.y = e.clientY;
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-fold]");
+    if (over && over !== drag.card && over.parentNode === grid) {
+      const kids = [...grid.children];
+      if (kids.indexOf(drag.card) < kids.indexOf(over)) over.after(drag.card); else over.before(drag.card);
+      drag.moved = true;
+    }
+    // Scroll the page when dragging near the top or bottom edge.
+    if (!scrollTimer) scrollTimer = setInterval(() => {
+      if (!drag) return;
+      if (drag.y < 70) scrollBy(0, -12); else if (drag.y > innerHeight - 90) scrollBy(0, 12);
+    }, 30);
+  });
+  const end = () => {
+    clearInterval(scrollTimer); scrollTimer = null;
+    if (!drag) return;
+    drag.card.classList.remove("dragging");
+    if (drag.moved) save();
+    drag = null;
+  };
+  grid.addEventListener("pointerup", end);
+  grid.addEventListener("pointercancel", end);
+}
 const fmtDay = (d) => (d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 
 // Shared document table (used by the Months view, All files and the employee page).
@@ -1010,6 +1163,8 @@ async function uploadQueue() {
         state.lastMonth = it.month;
         state.lastCategory = it.category;
         state.lastSub = it.subfolder || "";
+        bumpFolderUse(it.category || "Other");
+        if (cleanPath(it.subfolder)) bumpFolderUse(`${it.category || "Other"}/${cleanPath(it.subfolder)}`);
       }
       const path = `${uid}/${docId}/${uuid()}.${it.ext}`;
       const { error: upErr } = await sb.storage.from(BUCKET).upload(path, it.file, {
@@ -1305,6 +1460,20 @@ function renderMonthsPanel(body) {
       if (x.dataset.ysCsv) return exportYearSummary(x.dataset.ysCsv);
       return printMonthSummary();
     }
+    const ar = e.target.closest("[data-arrange],[data-arrange-done],[data-arrange-reset]");
+    if (ar) {
+      if (ar.dataset.arrange !== undefined) {
+        const ctx = ar.dataset.arrange;
+        // Start from the order on screen, so nothing jumps when arranging begins.
+        if (folderSort() !== "custom") saveFolderOrder(ctx, [...document.querySelectorAll("#fold-grid [data-cat], #fold-grid [data-sub]")].map((x) => x.querySelector(".cat-name").textContent));
+        state.arrange = ctx;
+      } else if (ar.dataset.arrangeReset !== undefined) {
+        if (state.prefs.folderOrder) delete state.prefs.folderOrder[state.arrange];
+        savePrefs();
+        toast("Folders are back in their usual order.");
+      } else { state.arrange = null; toast("Folder order saved."); }
+      return updateMonths();
+    }
     const sfBtn = e.target.closest("[data-new-sub],[data-del-sub],[data-upload-here]");
     if (sfBtn) {
       if (sfBtn.dataset.newSub !== undefined) return newSubfolder();
@@ -1314,6 +1483,9 @@ function renderMonthsPanel(body) {
     const t = e.target.closest("[data-year-step],[data-month],[data-cat],[data-sub],[data-crumb],[data-goto-logbook],[data-m-export]");
     if (t) {
       const nav = state.monthNav;
+      state.arrange = null;
+      if (t.classList.contains("cat-card") && t.dataset.cat !== undefined) bumpFolderUse(t.dataset.cat);
+      if (t.classList.contains("sub-card") && t.dataset.sub) bumpFolderUse(`${nav.category}/${t.dataset.sub}`);
       if (t.dataset.yearStep) { nav.year += +t.dataset.yearStep; nav.month = null; nav.category = null; nav.sub = ""; }
       else if (t.dataset.month) { nav.month = +t.dataset.month; nav.category = null; nav.sub = ""; }
       else if (t.dataset.cat !== undefined) { nav.category = t.dataset.cat; nav.sub = ""; }
@@ -1331,6 +1503,13 @@ function renderMonthsPanel(body) {
     onDocAction(e);
   });
   card.addEventListener("change", onStatusChange);
+  card.addEventListener("change", (e) => {
+    const sel = e.target.closest("[data-fold-sort]");
+    if (!sel) return;
+    state.prefs.folderSort = sel.value;
+    savePrefs();
+    updateMonths();
+  });
   updateMonths();
 }
 
@@ -1607,23 +1786,27 @@ function updateMonths() {
   const md = docs.filter((d) => monthKeyOf(d.period_month) === key);
   if (nav.category == null) {
     const lb = state.logbook.filter((e) => monthKeyOf(e.period_month) === key);
-    body.innerHTML = `<div class="cat-grid">${allCategories().map((c, i) => {
-      const cd = md.filter((d) => d.category === c);
-      const latest = cd.map((d) => d.latest?.uploaded_at).filter(Boolean).sort().pop();
-      return `<button class="cat-card cat-${i % 12}" data-cat="${esc(c)}">
+    const cats = allCategories();
+    const items = sortFolders(cats.map((c) => ({ name: c, path: c, ...folderStats(md.filter((d) => d.category === c)) })), "");
+    const arranging = state.arrange === "";
+    body.innerHTML = `${folderBarHtml("", `Folders in ${MONTH_NAMES[nav.month - 1]}`)}<div class="cat-grid ${arranging ? "arrange-grid" : ""}" id="fold-grid">${items.map((it) => {
+      const tone = `cat-${cats.indexOf(it.name) % 12}`;
+      if (arranging) return arrangeCardHtml(it, tone);
+      return `<button class="cat-card ${tone}" data-cat="${esc(it.name)}">
         <div class="cat-icon">${icon("folder")}</div>
-        <div><div class="cat-name">${esc(c)}</div><div class="small muted">${cd.length} file${cd.length === 1 ? "" : "s"}${latest ? ` · last ${relTime(latest)}` : ""}</div></div>
+        <div><div class="cat-name">${esc(it.name)}</div><div class="small muted">${it.files} file${it.files === 1 ? "" : "s"}${it.recent && it.files ? ` · last ${relTime(it.recent)}` : ""}${sortHint(it)}</div></div>
       </button>`;
-    }).join("")}
+    }).join("")}${arranging ? "</div>" : `
       <button class="cat-card logbook-card" data-goto-logbook="${key}">
         <div class="cat-icon">${icon("book")}</div>
         <div><div class="cat-name">Agency logbook</div><div class="small muted">${lb.length} entr${lb.length === 1 ? "y" : "ies"}${lb.length ? ` · ${money(lb.filter((e) => e.entry_type === "Collection").reduce((s, e) => s + (+e.amount || 0), 0))} collected` : ""}${lb.filter(isReceivable).length ? ` · ${lb.filter(isReceivable).length} unpaid` : ""}</div></div>
-      </button></div>
+      </button></div>`}
       ${state.view === "admin" ? monthSummaryHtml(key) : ""}
       <div class="section-label">All files in ${MONTH_NAMES[nav.month - 1]} ${nav.year}</div>
       <div class="table-wrap" id="m-table"></div>`;
   } else {
     const kids = subChildren(nav.category, nav.sub);
+    const subCtx = nav.sub ? `${nav.category}/${nav.sub}` : nav.category;
     const monthDocs = md.filter((d) => d.category === nav.category);
     const canDelete = (p) => state.view === "admin" && !state.docs.some((d) => d.category === nav.category && inSub(d, p)) && !subPaths(nav.category).some((x) => x.startsWith(p + "/"));
     body.innerHTML = `<div class="sub-bar">
@@ -1631,15 +1814,16 @@ function updateMonths() {
         <button class="btn sm" data-new-sub>${icon("plus")} New subfolder</button>
         ${nav.sub && canDelete(nav.sub) ? `<button class="btn sm ghost danger-text" data-del-sub="${esc(nav.sub)}">${icon("trash")} Delete this empty subfolder</button>` : ""}
       </div>
-      ${kids.length ? `<div class="cat-grid sub-grid">${kids.map((p) => {
-        const n = monthDocs.filter((d) => inSub(d, p)).length;
-        const deeper = subChildren(nav.category, p).length;
-        return `<button class="cat-card sub-card" data-sub="${esc(p)}"><div class="cat-icon">${icon("folder")}</div>
-          <div><div class="cat-name">${esc(p.split("/").pop())}</div><div class="small muted">${n} file${n === 1 ? "" : "s"} this month${deeper ? ` · ${deeper} subfolder${deeper === 1 ? "" : "s"}` : ""}</div></div></button>`;
+      ${kids.length ? `${kids.length > 1 ? folderBarHtml(subCtx, "Subfolders") : ""}<div class="cat-grid sub-grid ${state.arrange === subCtx ? "arrange-grid" : ""}" id="fold-grid">${sortFolders(kids.map((p) => ({ name: p.split("/").pop(), path: `${nav.category}/${p}`, sub: p, ...folderStats(monthDocs.filter((d) => inSub(d, p))) })), subCtx).map((it) => {
+        if (state.arrange === subCtx) return arrangeCardHtml(it, "sub-card");
+        const deeper = subChildren(nav.category, it.sub).length;
+        return `<button class="cat-card sub-card" data-sub="${esc(it.sub)}"><div class="cat-icon">${icon("folder")}</div>
+          <div><div class="cat-name">${esc(it.name)}</div><div class="small muted">${it.files} file${it.files === 1 ? "" : "s"} this month${deeper ? ` · ${deeper} subfolder${deeper === 1 ? "" : "s"}` : ""}${sortHint(it)}</div></div></button>`;
       }).join("")}</div>` : ""}
       <div class="section-label">${kids.length ? "Files here" : "Files"}</div>
       <div class="table-wrap" id="m-table"></div>`;
   }
+  if (state.arrange != null) bindArrange($("#fold-grid"), state.arrange);
   const rows = sortDocs(monthRows());
   const wrap = $("#m-table");
   if (!rows.length) {
@@ -2327,6 +2511,14 @@ const GUIDE = [
       <li><span class="badge b-approved">Approved</span> All good, nothing to do.</li>
       <li><span class="badge b-needs_changes">Needs changes</span> Read the note under the file name, fix it, then send a <b>New version</b>.</li>
     </ul>` },
+  { id: "arrange", for: "all", ic: "sort", title: "Sort or arrange your folders", go: "months", body: `
+    <ol class="steps">
+      <li>Open <b>Months</b> and tap a month to see its folders.</li>
+      <li><b>To sort:</b> use the <b>Sort</b> menu above the folders. Choose Name A to Z, Name Z to A, Most files, Biggest size, Most used (the folders you open and upload to most) or Recently updated.</li>
+      <li><b>To put them in your own order:</b> press <b>Arrange</b>, then drag a folder to a new spot. On a phone, press and drag with your finger, or use the ‹ › arrows. Press <b>Done</b> when finished.</li>
+      <li>Your order is saved to your login, so it is the same on your phone and computer. Other people keep their own order. <b>Reset</b> puts the folders back the usual way.</li>
+      <li>The same works for subfolders inside a folder.</li>
+    </ol>` },
   { id: "subfolders", for: "all", ic: "folder", title: "Make subfolders (provinces, schools…)", go: "months", body: `
     <ol class="steps">
       <li>Open <b>Months</b>, tap any month, then a folder (for example <b>Schools</b>).</li>

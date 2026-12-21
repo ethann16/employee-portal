@@ -242,3 +242,5 @@ privacy.html                       privacy policy shown on the Google sign-in sc
 ## 8. Alternative hosting (if you want the code repository private)
 
 GitHub Pages needs a public repository on a free GitHub account. To keep it private, use **Cloudflare Pages** or **Netlify** (both free, no credit card): create an account, choose "Import from GitHub", pick the repository, leave the build command empty and the output folder as `/`. Then use the address they give you in Step 6. Netlify also offers **app.netlify.com/drop**, where you can drag this folder in with no GitHub at all.
+
+- `supabase/007_user_prefs.sql`: saves each person's folder order and sort choice (run once in the SQL Editor).
