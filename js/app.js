@@ -2048,7 +2048,7 @@ function renderLogbookPanel(body) {
         <div style="display:flex;gap:8px">
           <button class="btn" id="lb-all">All months</button>
           <button class="btn" id="lb-import">${icon("upload")} Import</button>
-          <button class="btn" id="lb-export">${icon("csv")} Export</button>
+          <button class="btn" id="lb-export" title="Download the entries shown below as an Excel file">${icon("download")} Download Excel</button>
           <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
         </div>
       </div>
@@ -2160,6 +2160,7 @@ function updateLogbook() {
       ${admin ? `<td class="small nowrap">${esc(e.created_by_name)}</td>` : ""}
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
+        <button class="icon-btn" data-lb="download" data-id="${e.id}" title="Download this entry (Excel)">${icon("download")}</button>
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
         <button class="icon-btn" data-lb="copy" data-id="${e.id}" title="Duplicate as a new entry">${icon("plus")}</button>
         ${admin ? `<button class="icon-btn danger" data-lb="delete" data-id="${e.id}" title="Delete">${icon("trash")}</button>` : ""}
@@ -2288,6 +2289,7 @@ async function onLogbookAction(ev) {
   if (!entry) return;
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
   if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
+  if (b.dataset.lb === "download") return downloadLogbookXlsx([entry], `${entry.entry_type}-${entry.reference_no || entry.entry_date}`.toLowerCase().replace(/\s+/g, "-"));
   if (b.dataset.lb === "paid") {
     const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money((+entry.amount || 0) - (+entry.amount_withheld || 0)))}${entry.amount_withheld ? ` (after ${esc(money(entry.amount_withheld))} tax withheld)` : ""} and the status becomes Paid.`, confirmText: "Mark paid" });
     if (!ok) return;
@@ -2314,8 +2316,33 @@ function logbookCsv(list) {
 }
 
 function exportLogbookCsv() {
-  downloadCsv(...logbookCsv(filteredLogbook()),
-    "agency-logbook");
+  const type = state.lbFilters.type;
+  downloadLogbookXlsx(filteredLogbook(), type ? `${type.toLowerCase().replace(/\s+/g, "-")}-entries` : "agency-logbook");
+}
+
+// Download logbook entries as a real Excel file (amounts with commas).
+// Falls back to CSV if the Excel library can't load.
+async function downloadLogbookXlsx(list, name) {
+  const [header, rows] = logbookCsv(list);
+  const MONEY = new Set(["Amount", "Paid", "Tax withheld", "Balance", "ABC", "Bid price", "Bid security"]);
+  try {
+    const XLSX = await import(SHEETJS_URL);
+    const data = rows.map((r) => r.map((v, i) => (MONEY.has(header[i]) && v !== "" && v != null ? +v : v ?? "")));
+    const ws = XLSX.utils.aoa_to_sheet([header, ...data]);
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+    for (let R = 1; R <= range.e.r; R++) header.forEach((h, C) => {
+      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (cell && MONEY.has(h) && typeof cell.v === "number") cell.z = "#,##0.00";
+    });
+    ws["!cols"] = header.map((h) => ({ wch: h === "Description" ? 44 : MONEY.has(h) ? 14 : Math.max(12, h.length + 2) }));
+    ws["!autofilter"] = { ref: ws["!ref"] };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Logbook");
+    XLSX.writeFile(wb, `${name}-${localDay(new Date().toISOString())}.xlsx`.replace(/[\\/:*?"<>|]+/g, "-"));
+  } catch (err) {
+    console.warn("Excel download failed, using CSV:", err);
+    downloadCsv(header, rows, name);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -2697,7 +2724,7 @@ const GUIDE = [
       <li><b>Owed to suppliers:</b> what you still need to pay.</li>
       <li><b>Paid part of it?</b> Edit the entry and type the amount in <b>Amount paid so far</b>.</li>
       <li><b>Tax withheld:</b> government buyers usually withhold tax. Type it in <b>Tax withheld by buyer</b> so the balance is right. The total shows on the Collected card for your BIR 2307.</li>
-      <li><b>Export</b> saves the list you're looking at as a spreadsheet.</li>
+      <li><b>Download Excel</b> saves the list you're looking at as an Excel file (pick a Type first, e.g. Procurement, to get just those). The download arrow on a row saves that one entry.</li>
       <li><b>Month-end sales and expenses:</b> open <b>Months</b> and tap a month. The summary shows sales collected, expenses, net income and top customers and suppliers. <b>Excel</b> downloads it; the year view has a 12-month table.</li>
     </ul>` },
   { id: "directory", for: "all", ic: "contacts", title: "Save agencies, schools and suppliers", go: "directory", body: `
