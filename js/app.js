@@ -1423,6 +1423,7 @@ function renderEmployee() {
   $("#emp-tabs").addEventListener("click", (e) => {
     if (e.target.closest("[data-more]")) return openMoreSheet();
     const b = e.target.closest("[data-tab]");
+    if (b?.dataset.tab === "months") return openMonthsHome();
     if (b && b.dataset.tab !== state.empTab) goSection(b.dataset.tab);
   });
   const pickerV = $("#picker-version");
@@ -1747,6 +1748,13 @@ function setPageHead(key) {
 // given "Logbook access" (e.g. the Bookkeeper). The database enforces this too.
 const hasLogbook = () => state.profile?.role === "admin" || !!state.profile?.can_logbook;
 
+// The Months button always goes back to the list of months (this year).
+function openMonthsHome() {
+  state.monthNav = { year: new Date().getFullYear(), month: null, category: null, sub: "" };
+  state.arrange = null;
+  goSection("months");
+}
+
 function goSection(key) {
   if (key === "logbook" && !hasLogbook()) key = "home";
   if (state.view === "admin") { state.tab = key === "files" ? "mine" : key; renderAdminTab(); }
@@ -1776,6 +1784,7 @@ function renderAdmin() {
   $("#tabs").addEventListener("click", (e) => {
     if (e.target.closest("[data-more]")) return openMoreSheet();
     const b = e.target.closest("[data-tab]");
+    if (b?.dataset.tab === "months") return openMonthsHome();
     if (b && b.dataset.tab !== state.tab) goSection(b.dataset.tab);
   });
   renderAdminTab();
