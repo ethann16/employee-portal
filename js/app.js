@@ -2176,6 +2176,26 @@ function suggestions(field, kind) {
   return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 500).map((v) => `<option value="${esc(v)}">`).join("");
 }
 
+// Money boxes show thousands commas while you type (400000 → 400,000).
+const moneyInputValue = (n) => (n == null || n === "" || !Number.isFinite(+n) ? "" : (+n).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+function formatMoneyInput(el) {
+  const before = el.value, caret = el.selectionStart ?? before.length;
+  const digitsBeforeCaret = before.slice(0, caret).replace(/[^0-9.]/g, "").length;
+  let clean = before.replace(/[^0-9.]/g, "");
+  const dot = clean.indexOf(".");
+  if (dot >= 0) clean = clean.slice(0, dot + 1) + clean.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  let [int, dec] = clean.split(".");
+  int = int.replace(/^0+(?=\d)/, "");
+  const out = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (dec !== undefined ? "." + dec : "");
+  if (out === before) return;
+  el.value = out;
+  // Put the cursor back after the same number of digits.
+  let pos = 0, seen = 0;
+  while (pos < out.length && seen < digitsBeforeCaret) { if (/[0-9.]/.test(out[pos])) seen++; pos++; }
+  if (document.activeElement === el) el.setSelectionRange(pos, pos);
+}
+document.addEventListener("input", (e) => { if (e.target.matches?.("input[data-money]")) formatMoneyInput(e.target); });
+
 function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   const base = prefill ? prefill : copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, amount_withheld: null, prebid_at: null, deadline_at: null, opening_at: null, status: "Open" } : null;
   const e = entry || base || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
@@ -2196,17 +2216,17 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
         <label class="field"><span>City <span class="opt">(optional)</span></span><input class="input" name="city" list="dl-city" value="${v("city")}" maxlength="120"></label>
         <label class="field"><span>Contact number <span class="opt">(optional)</span></span><input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
         <label class="field"><span>Reference / PO / OR / invoice no. <span class="opt">(optional)</span></span><input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
-        <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="number" step="0.01" min="0" value="${v("amount")}" placeholder="Total of this entry"></label>
-        <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="number" step="0.01" min="0" value="${v("amount_paid")}" placeholder="For invoices, POs and bills"></label>
-        <label class="field"><span>Tax withheld by buyer (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_withheld" type="number" step="0.01" min="0" value="${v("amount_withheld")}" placeholder="e.g. 5% VAT + 1% EWT kept by the agency"></label>
+        <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount)}" placeholder="Total of this entry"></label>
+        <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount_paid)}" placeholder="For invoices, POs and bills"></label>
+        <label class="field"><span>Tax withheld by buyer (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_withheld" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount_withheld)}" placeholder="e.g. 5% VAT + 1% EWT kept by the agency"></label>
         <label class="field"><span>Due date <span class="opt">(optional)</span></span><input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
         <div class="span2 bid-fields" ${BID_TYPES.includes(e.entry_type) ? "" : "hidden"}>
           <div class="section-mini">PhilGEPS bid details</div>
           <div class="form-grid">
             <label class="field"><span>PhilGEPS reference no. <span class="opt">(optional)</span></span><input class="input" name="philgeps_ref" value="${v("philgeps_ref")}" maxlength="60" inputmode="numeric"></label>
-            <label class="field"><span>ABC, approved budget (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="abc" type="number" step="0.01" min="0" value="${v("abc")}"></label>
-            <label class="field"><span>Your bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_price" type="number" step="0.01" min="0" value="${v("bid_price")}"></label>
-            <label class="field"><span>Bid security (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_security" type="number" step="0.01" min="0" value="${v("bid_security")}"></label>
+            <label class="field"><span>ABC, approved budget (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="abc" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.abc)}"></label>
+            <label class="field"><span>Your bid price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_price" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.bid_price)}"></label>
+            <label class="field"><span>Bid security (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="bid_security" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.bid_security)}"></label>
             <label class="field"><span>Pre-bid conference <span class="opt">(optional)</span></span><input class="input" name="prebid_at" type="datetime-local" value="${esc(toLocalInput(e.prebid_at))}"></label>
             <label class="field"><span>Submission deadline <span class="opt">(optional)</span></span><input class="input" name="deadline_at" type="datetime-local" value="${esc(toLocalInput(e.deadline_at))}"></label>
             <label class="field"><span>Bid opening <span class="opt">(optional)</span></span><input class="input" name="opening_at" type="datetime-local" value="${esc(toLocalInput(e.opening_at))}"></label>
@@ -2237,7 +2257,11 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
     const rec = Object.fromEntries(["entry_date", "entry_type", "agency", "school", "supplier", "city", "contact_number", "reference_no", "status", "description"].map((k) => [k, String(fd.get(k) || "").trim()]));
     rec.notes = String(fd.get("notes") || "").trim() || null;
     rec.due_date = String(fd.get("due_date") || "") || null;
-    for (const k of ["amount", "amount_paid", "amount_withheld", "bid_price", "abc", "bid_security"]) { const raw = String(fd.get(k) || "").trim(); rec[k] = raw === "" ? null : +raw; }
+    for (const k of ["amount", "amount_paid", "amount_withheld", "bid_price", "abc", "bid_security"]) {
+      const raw = String(fd.get(k) || "").replace(/,/g, "").trim();
+      rec[k] = raw === "" ? null : +raw;
+      if (rec[k] != null && !(Number.isFinite(rec[k]) && rec[k] >= 0)) return toast("Amounts must be numbers, like 400,000.50", "error");
+    }
     rec.philgeps_ref = String(fd.get("philgeps_ref") || "").trim();
     for (const [k] of BID_DATES) { const raw = String(fd.get(k) || ""); rec[k] = raw ? new Date(raw).toISOString() : null; }
     const btn = $("#lb-save", m.el);
