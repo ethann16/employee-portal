@@ -2829,7 +2829,7 @@ function lbColumns(admin) {
     { key: "supplier", label: "Supplier", cell: (e) => `<td class="lb-who">${esc(e.supplier)}</td>` },
     { key: "city", label: "City / contact", cell: (e) => `<td>${esc(e.city)}${e.contact_number ? `<div class="small muted nowrap">${esc(e.contact_number)}</div>` : ""}</td>` },
     { key: "ref", label: "Reference", cell: (e) => `<td>${esc(e.reference_no)}${e.item_no ? `<div class="small faint">Item ${esc(e.item_no)}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>` },
-    { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
+    { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${hasExpSheet(e) ? (() => { const t = expTotals(e.expense_sheet); return `<div class="faint">Total ${esc(money(t.total))} · SOP ${esc(money(t.sop))} · Other expenses ${esc(money(t.other))}</div><div class="faint">Total budget out ${esc(money(t.budgetOut))}${t.balance ? ` · Balance ${esc(money(t.balance))}` : ""}</div>`; })() : ""}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
     { key: "qty", label: "Quantity", num: true, cell: (e) => `<td class="num">${e.quantity != null ? `<span class="nowrap">${esc(moneyInputValue(e.quantity))}${e.unit ? ` ${esc(e.unit)}` : ""}</span>` : esc(e.unit || "")}${e.unit_price != null ? `<div class="small faint nowrap">@ ${esc(money(e.unit_price))}</div>` : ""}</td>` },
     { key: "income", label: "Income", num: true, cell: (e) => { const inc = costingIncome(e.costing); return `<td class="num">${inc != null ? `<span class="nowrap">${esc(money(inc))}</span><div class="small faint nowrap">${esc(pctOf(inc, e.costing.net))} of net</div><div class="small faint" title="Income + royalty + interest">With royalty + interest ${esc(money(costingPlus(e.costing)))} (${esc(pctOf(costingPlus(e.costing), e.costing.net))})</div>` : ""}${e.costing?.capital != null ? `<div class="small faint nowrap">Capital ${esc(money(e.costing.capital))}</div>` : ""}</td>`; } },
     { key: "amount", label: "Amount", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount))}</span>${e.bid_price != null ? `<div class="small faint nowrap">Bid ${esc(money(e.bid_price))}</div>` : ""}${e.abc ? `<div class="small faint nowrap">ABC ${esc(money(e.abc))}</div>` : ""}</td>` },
@@ -2899,6 +2899,214 @@ function formatMoneyInput(el) {
 }
 document.addEventListener("input", (e) => { if (e.target.matches?.("input[data-money]")) formatMoneyInput(e.target); });
 
+// ---------------------------------------------------------------------
+// Expense sheet (Type = Expense): one project's suppliers, initial and final
+// payments, SOP, issued cheques and the total budget out, like the office's
+// Excel expense sheet.
+// ---------------------------------------------------------------------
+const r2 = (n) => Math.round((+n || 0) * 100) / 100;
+const hasExpSheet = (e) => !!(e?.expense_sheet && (e.expense_sheet.rows?.length || e.expense_sheet.cheques?.length || e.expense_sheet.sop?.amount != null));
+function expTotals(s) {
+  const rows = s?.rows || [], cheques = s?.cheques || [], sop = s?.sop || {};
+  const sum = (list, k) => r2(list.reduce((t, x) => t + (+x[k] || 0), 0));
+  const t = {
+    total: sum(rows, "total"), initial: sum(rows, "initial"), final: sum(rows, "final"),
+    finalPaid: sum(rows.filter((x) => x.paid), "final"),
+    balance: sum(rows.filter((x) => !x.paid), "final"),
+    sop: r2(sop.amount), sopPaid: r2(sop.paid), other: sum(cheques, "amount"),
+  };
+  t.sopBalance = r2(t.sop - t.sopPaid);
+  t.budgetOut = r2(t.initial + t.finalPaid + t.sopPaid + t.other);
+  t.owed = r2(t.balance + Math.max(0, t.sopBalance));
+  return t;
+}
+function expSheetHtml(s) {
+  s = s || {};
+  const mi = (attr, val, ph = "") => `<input class="input" ${attr} type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(val)}" placeholder="${ph}">`;
+  const row = (x = {}) => `<tr class="exp-row">
+      <td data-label="Company"><input class="input" data-x="company" maxlength="200" value="${esc(x.company || "")}" list="dl-supplier"></td>
+      <td data-label="Product"><input class="input" data-x="product" maxlength="200" value="${esc(x.product || "")}"></td>
+      <td data-label="Unit price">${mi('data-x="unit_price"', x.unit_price)}</td>
+      <td data-label="Quantity">${mi('data-x="quantity"', x.quantity)}</td>
+      <td data-label="Total">${mi('data-x="total"', x.total)}</td>
+      <td data-label="Initial">${mi('data-x="initial"', x.initial)}</td>
+      <td data-label="Final" class="exp-final ${x.paid ? "is-paid" : ""}">${mi('data-x="final"', x.final)}</td>
+      <td data-label="Paid" class="exp-paid"><label class="check"><input type="checkbox" data-x="paid" ${x.paid ? "checked" : ""}> Paid</label></td>
+      <td data-label="" class="exp-del"><button type="button" class="icon-btn" data-exp-del title="Remove this row" aria-label="Remove this row">${icon("x")}</button></td>
+    </tr>`;
+  const cheque = (c = {}) => `<tr class="exp-cheque">
+      <td data-label="Date"><input type="date" class="input" data-c="date" value="${esc(c.date || "")}"></td>
+      <td data-label="Issued cheque / payment">${mi('data-c="amount"', c.amount)}</td>
+      <td data-label="Details"><input class="input" data-c="details" maxlength="200" value="${esc(c.details || "")}" placeholder="e.g. DP for PVC, bid docs, performance bond"></td>
+      <td data-label="" class="exp-del"><button type="button" class="icon-btn" data-exp-del title="Remove this payment" aria-label="Remove this payment">${icon("x")}</button></td>
+    </tr>`;
+  return `<div class="exp-sheet">
+    <div class="exp-tools">
+      <div class="small muted">Laid out like your expense sheet. Totals, balance and total budget out are worked out for you.</div>
+      <button type="button" class="btn sm" id="exp-from-file">${icon("upload")} Fill from Excel file</button>
+      <input type="file" id="exp-file" hidden accept=".xlsx,.xls,.xlsm,.csv">
+    </div>
+    <div class="section-mini">Suppliers and products</div>
+    <div class="exp-table-wrap"><table class="exp-table" id="exp-rows">
+      <thead><tr><th>Company</th><th>Product</th><th>Unit price</th><th>Quantity</th><th>Total</th><th>Initial</th><th>Final</th><th>Paid?</th><th></th></tr></thead>
+      <tbody>${(s.rows?.length ? s.rows : [{}]).map(row).join("")}</tbody>
+      <tfoot><tr><td colspan="4" data-label=""><b>Totals</b></td><td id="exp-t-total" data-label="Total"></td><td id="exp-t-initial" data-label="Initial"></td><td id="exp-t-final" data-label="Final"></td><td colspan="2" data-label=""></td></tr></tfoot>
+    </table></div>
+    <button type="button" class="btn sm" id="exp-add-row">${icon("plus")} Add a row</button>
+    <div class="exp-boxes">
+      <div class="exp-box"><div class="muted">Balance</div><b id="exp-balance"></b><div class="small muted">Final payments not yet paid</div></div>
+      <div class="exp-box">
+        <div class="muted">SOP</div>
+        <label class="field"><span>SOP</span>${mi('id="exp-sop"', s.sop?.amount)}</label>
+        <label class="field"><span>Paid</span>${mi('id="exp-sop-paid"', s.sop?.paid)}</label>
+        <div>Balance: <b id="exp-sop-bal"></b></div>
+      </div>
+    </div>
+    <div class="section-mini">Issued cheques / payments (other expenses)</div>
+    <div class="exp-table-wrap"><table class="exp-table" id="exp-cheques">
+      <thead><tr><th>Date</th><th>Issued cheque / payment</th><th>Details</th><th></th></tr></thead>
+      <tbody>${(s.cheques || []).map(cheque).join("")}</tbody>
+      <tfoot><tr><td data-label=""><b>Other expenses</b></td><td id="exp-t-other" data-label=""></td><td colspan="2" data-label=""></td></tr></tfoot>
+    </table></div>
+    <button type="button" class="btn sm" id="exp-add-cheque">${icon("plus")} Add a cheque or payment</button>
+    <div class="exp-out">Total budget out: <b id="exp-out"></b><div class="small muted">Initial payments + final payments marked paid + SOP paid + other expenses</div></div>
+  </div>`;
+}
+// Wires up the sheet inside the logbook form. Returns read() for saving.
+function bindExpSheet(root) {
+  const num = (el) => { const t = (el?.value || "").replace(/,/g, "").trim(); return t === "" ? null : +t; };
+  const read = () => ({
+    rows: [...root.querySelectorAll(".exp-row")].map((tr) => {
+      const g = (k) => tr.querySelector(`[data-x="${k}"]`);
+      return { company: g("company").value.trim(), product: g("product").value.trim(), unit_price: num(g("unit_price")), quantity: num(g("quantity")), total: num(g("total")), initial: num(g("initial")), final: num(g("final")), paid: g("paid").checked };
+    }).filter((x) => x.company || x.product || x.total != null || x.initial != null || x.final != null),
+    sop: { amount: num($("#exp-sop", root)), paid: num($("#exp-sop-paid", root)) },
+    cheques: [...root.querySelectorAll(".exp-cheque")].map((tr) => ({ date: tr.querySelector('[data-c="date"]').value || null, amount: num(tr.querySelector('[data-c="amount"]')), details: tr.querySelector('[data-c="details"]').value.trim() }))
+      .filter((c) => c.amount != null || c.details || c.date),
+  });
+  const show = () => {
+    const t = expTotals(read());
+    const set = (id, v) => { $(id, root).textContent = money(v); };
+    set("#exp-t-total", t.total); set("#exp-t-initial", t.initial); set("#exp-t-final", t.final);
+    set("#exp-balance", t.balance); set("#exp-sop-bal", t.sopBalance); set("#exp-t-other", t.other); set("#exp-out", t.budgetOut);
+    root.querySelectorAll(".exp-row").forEach((tr) => tr.querySelector(".exp-final").classList.toggle("is-paid", tr.querySelector('[data-x="paid"]').checked));
+  };
+  root._expShow = () => show();
+  if (!root._expBound) { root._expBound = true;
+  root.addEventListener("input", (ev) => {
+    if (!ev.target.closest(".exp-sheet")) return;
+    const tr = ev.target.closest(".exp-row");
+    const k = ev.target.dataset.x;
+    if (tr && (k === "unit_price" || k === "quantity")) {
+      // Unit price × quantity fills Total, unless the person typed their own total.
+      const tot = tr.querySelector('[data-x="total"]');
+      const p = num(tr.querySelector('[data-x="unit_price"]')), q = num(tr.querySelector('[data-x="quantity"]'));
+      if (!tot.value || tot.dataset.auto === "1") { tot.value = p != null && q != null ? moneyInputValue(r2(p * q)) : ""; tot.dataset.auto = "1"; }
+    }
+    if (tr && k === "total") ev.target.dataset.auto = "";
+    root._expShow();
+  });
+  root.addEventListener("change", () => root._expShow());
+  root.addEventListener("click", (ev) => {
+    const d = ev.target.closest("[data-exp-del]");
+    if (d) { d.closest("tr").remove(); root._expShow(); }
+  });
+  }
+  const fresh = expSheetHtml({ rows: [{}], cheques: [{}] });
+  const tpl = document.createElement("div"); tpl.innerHTML = fresh;
+  const blankRow = tpl.querySelector(".exp-row").outerHTML, blankCheque = tpl.querySelector(".exp-cheque").outerHTML;
+  $("#exp-add-row", root).addEventListener("click", () => { $("#exp-rows tbody", root).insertAdjacentHTML("beforeend", blankRow); $("#exp-rows tbody", root).lastElementChild.querySelector("input").focus(); });
+  $("#exp-add-cheque", root).addEventListener("click", () => { $("#exp-cheques tbody", root).insertAdjacentHTML("beforeend", blankCheque); const r = $("#exp-cheques tbody", root).lastElementChild; r.querySelector('[data-c="date"]').value = localDay(new Date().toISOString()); r.querySelector('[data-c="amount"]').focus(); });
+  $("#exp-from-file", root).addEventListener("click", () => $("#exp-file", root).click());
+  $("#exp-file", root).addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    if (!file) return;
+    try {
+      const parsed = await parseExpenseSheet(file);
+      if (!parsed.rows.length && !parsed.cheques.length) return toast("Couldn't find a Company / Product table in that file.", "error");
+      root.querySelector(".exp-sheet").outerHTML = expSheetHtml(parsed);
+      const form = root.closest("form");
+      if (parsed.project && form?.project && !form.project.value) form.project.value = parsed.project;
+      bindExpSheet(root);
+      toast(`Read ${parsed.rows.length} row${parsed.rows.length === 1 ? "" : "s"}${parsed.cheques.length ? ` and ${parsed.cheques.length} cheque${parsed.cheques.length === 1 ? "" : "s"}` : ""} from ${file.name}. Check them, then save.`, "success");
+    } catch (err) { console.warn("EXP", err?.stack || err); toast("Couldn't read that file.", "error"); }
+  });
+  show();
+  root._expRead = read;
+  return { read, show };
+}
+// Read an expense sheet laid out like the office's Excel file.
+async function parseExpenseSheet(file) {
+  const XLSX = await import(SHEETJS_URL);
+  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
+  const all = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+  const txt = (c) => String(c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  const n = (c) => parseNumber(c);
+  const out = { rows: [], sop: {}, cheques: [], project: "" };
+  // Header row: has "company" (or supplier) and "product" (or item).
+  const hi = all.findIndex((r) => r.some((c) => /^(company|supplier)/.test(txt(c))) && r.some((c) => /^(product|item|description)/.test(txt(c))));
+  if (hi >= 0) {
+    const h = all[hi].map(txt);
+    const col = (re) => h.findIndex((c) => re.test(c));
+    const C = { company: col(/^(company|supplier)/), product: col(/^(product|item|description)/), unit_price: col(/unit (price|cost)/), quantity: col(/^(quantity|qty)/), total: col(/^total/), initial: col(/^(initial|dp|down)/), final: col(/^final/) };
+    let statusCol = -1;
+    const title = all.slice(0, hi).map((r) => r.filter((c) => String(c).trim())).find((r) => r.length === 1 && typeof r[0] === "string");
+    if (title) out.project = title[0].trim().replace(/\s+/g, " ").replace(/\b\w+/g, (w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase()));
+    for (let i = hi + 1; i < all.length; i++) {
+      const r = all[i];
+      const company = String(r[C.company] ?? "").trim(), product = C.product >= 0 ? String(r[C.product] ?? "").trim() : "";
+      if (r.every((c) => String(c ?? "").trim() === "")) { if (out.rows.length) break; continue; }
+      if (!company && !product) break; // the totals row ends the table
+      if (statusCol < 0) statusCol = r.findIndex((c, j) => j > Math.max(...Object.values(C)) && /^paid$/i.test(String(c).trim()));
+      const get = (k) => (C[k] >= 0 ? n(r[C[k]]) : null);
+      out.rows.push({ company, product, unit_price: get("unit_price"), quantity: get("quantity"), total: get("total"), initial: get("initial"), final: get("final"), paid: false, _r: r });
+    }
+    // A column after the table that says PAID marks paid rows.
+    const sc = statusCol >= 0 ? statusCol : -1;
+    out.rows = out.rows.map(({ _r, ...x }) => ({ ...x, paid: sc >= 0 ? /^paid$/i.test(String(_r[sc] ?? "").trim()) : false }));
+  }
+  // SOP block: "SOP" with its amount, then "PAID" under it.
+  all.forEach((r, i) => r.forEach((c, j) => {
+    if (txt(c) !== "sop" || out.sop.amount != null) return;
+    const val = r.slice(j + 1).map(n).find((x) => x != null);
+    out.sop.amount = val ?? null;
+    const next = all[i + 1] || [];
+    if (txt(next[j]) === "paid") out.sop.paid = next.slice(j + 1).map(n).find((x) => x != null) ?? null;
+  }));
+  // Cheque list: a row with "date" and "cheque"/"payment"/"details" headers.
+  const ci = all.findIndex((r) => r.some((c) => txt(c) === "date") && r.some((c) => /cheque|check|payment|details/.test(txt(c))));
+  if (ci >= 0) {
+    const h = all[ci].map(txt);
+    const dc = h.findIndex((c) => c === "date"), ac = h.findIndex((c) => /cheque|check|payment|amount/.test(c)), tc = h.findIndex((c) => /details|particulars|for/.test(c));
+    for (let i = ci + 1; i < all.length; i++) {
+      const r = all[i];
+      if (/^total/i.test(String(r[dc] ?? "").trim()) || /^total/i.test(String(r[ac] ?? "").trim())) break;
+      const amount = n(r[ac]), details = tc >= 0 ? String(r[tc] ?? "").trim() : "";
+      if (amount == null && !details) { if (r.every((c) => !String(c).trim()) && out.cheques.length) break; continue; }
+      out.cheques.push({ date: dayString(parseDateAny(r[dc])) || null, amount, details });
+    }
+  }
+  return out;
+}
+async function downloadExpenseSheetXlsx(e) {
+  const s = e.expense_sheet || {}, t = expTotals(s);
+  const XLSX = await import(SHEETJS_URL);
+  const aoa = [[e.project || "Expense sheet"], [], ["Company", "Product", "Unit price", "Quantity", "Total", "Initial", "Final", "Paid?"]];
+  (s.rows || []).forEach((x) => aoa.push([x.company, x.product, x.unit_price ?? "", x.quantity ?? "", x.total ?? "", x.initial ?? "", x.final ?? "", x.paid ? "PAID" : ""]));
+  aoa.push(["Total", "", "", "", t.total, t.initial, t.final, ""], ["", "", "", "", "", "Balance", t.balance, ""], []);
+  aoa.push(["SOP", s.sop?.amount ?? ""], ["Paid", s.sop?.paid ?? ""], ["Balance", t.sopBalance], []);
+  aoa.push(["Date", "Issued cheque / payment", "Details"]);
+  (s.cheques || []).forEach((c) => aoa.push([c.date || "", c.amount ?? "", c.details || ""]));
+  aoa.push(["Other expenses", t.other], [], ["Total budget out", t.budgetOut]);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  for (const k of Object.keys(ws)) if (k[0] !== "!" && typeof ws[k].v === "number") ws[k].z = "#,##0.00";
+  ws["!cols"] = [{ wch: 26 }, { wch: 26 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 8 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Expense sheet");
+  XLSX.writeFile(wb, `${(e.project || "expense-sheet").replace(/[\\/:*?"<>|]+/g, "-")}-${localDay(new Date().toISOString())}.xlsx`);
+}
+
 function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   const base = prefill ? prefill : copyFrom ? { ...copyFrom, id: undefined, entry_date: localDay(new Date().toISOString()), amount_paid: null, amount_withheld: null, prebid_at: null, deadline_at: null, opening_at: null, status: "Open" } : null;
   const e = entry || base || { entry_date: localDay(new Date().toISOString()), entry_type: state.lbFilters.type || "Collection", status: "Open" };
@@ -2911,10 +3119,12 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
       <datalist id="dl-supplier">${suggestions("supplier", "Supplier")}</datalist>
       <datalist id="dl-city">${suggestions("city")}</datalist>
       <div class="form-grid">
-        <label class="field">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
-        <label class="field">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field span2"><span>Project <span class="opt">(optional)</span></span><input class="input" name="project" list="dl-project" value="${esc(e.project ?? state.lbFilters.project ?? "")}" maxlength="200" placeholder="e.g. LGU Malolos Christmas Pack. Groups entries so you can see the project's totals"></label>
+        <label class="field keep">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
+        <label class="field keep">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field span2 keep"><span>Project <span class="opt">(optional)</span></span><input class="input" name="project" list="dl-project" value="${esc(e.project ?? state.lbFilters.project ?? "")}" maxlength="200" placeholder="e.g. LGU Malolos Christmas Pack. Groups entries so you can see the project's totals"></label>
         <datalist id="dl-project">${lbProjects().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+        <div class="span2 keep exp-only" id="exp-mount">${expSheetHtml(e.expense_sheet)}</div>
+        <div class="span2 keep small muted exp-switch"><span class="exp-only">Want the regular form instead? <button type="button" class="link-btn" data-exp-mode="simple">Use the regular form</button></span><span class="exp-simple-only">This is an expense. <button type="button" class="link-btn" data-exp-mode="sheet">Use the expense sheet layout</button> (company, product, initial, final, SOP, cheques).</span></div>
         <label class="field"><span>Agency / customer <span class="opt">(optional)</span></span><input class="input" name="agency" list="dl-agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
         <label class="field"><span>School <span class="opt">(optional)</span></span><input class="input" name="school" list="dl-school" value="${v("school")}" maxlength="200"></label>
         <label class="field"><span>Supplier <span class="opt">(optional)</span></span><input class="input" name="supplier" list="dl-supplier" value="${v("supplier")}" maxlength="200" placeholder="Who you bought from"></label>
@@ -2960,15 +3170,28 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
               <div class="small muted" style="margin-top:6px">Uses the amount, quantity and canvas price above: tax 6% of the amount before VAT, royalty 4%, resibo 1.5% and SOP 25% of net, interest 2% a month of capital. You can change any number afterwards.</div></div>
           </div>
         </details>
-        <label class="field">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field keep">Status<select class="select" name="status">${LB_STATUSES.map((t) => `<option ${t === e.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <div class="field small muted" style="align-self:end">Balance is worked out for you: amount minus paid minus tax withheld, until the status is Paid, Completed, Lost or Cancelled.</div>
-        <label class="field span2"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
+        <label class="field span2 keep"><span>Notes <span class="opt">(optional)</span></span><textarea class="input" name="notes" rows="2" maxlength="1000">${v("notes")}</textarea></label>
       </div>
     </form>
     <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lb-save">${entry ? "Save changes" : "Add entry"}</button></div>`, "medium");
   const form = $("#lb-form", m.el);
   form.querySelector("[name=agency]").focus();
   form.entry_type.addEventListener("change", () => { $(".bid-fields", m.el).hidden = !BID_TYPES.includes(form.entry_type.value); });
+  // Expense entries use the expense sheet layout (new ones, and ones saved that way).
+  let expMode = hasExpSheet(e) || (!entry && !(e.supplier || e.amount != null)) ? "sheet" : "simple";
+  const expMount = $("#exp-mount", m.el);
+  bindExpSheet(expMount);
+  const applyExpMode = () => {
+    const isExp = form.entry_type.value === "Expense";
+    form.classList.toggle("is-expense", isExp && expMode === "sheet");
+    form.classList.toggle("expense-simple", isExp && expMode !== "sheet");
+    (m.el.closest(".modal") || m.el.querySelector(".modal")).classList.toggle("wide-form", isExp && expMode === "sheet");
+  };
+  applyExpMode();
+  form.entry_type.addEventListener("change", applyExpMode);
+  form.addEventListener("click", (ev) => { const b = ev.target.closest("[data-exp-mode]"); if (b) { expMode = b.dataset.expMode; applyExpMode(); } });
   // Quantity × unit price fills in the amount, unless the person typed their own.
   const num = (el) => { const t = el.value.replace(/,/g, "").trim(); return t === "" ? null : +t; };
   let autoAmount = !form.amount.value || (num(form.quantity) != null && num(form.unit_price) != null && Math.abs(num(form.quantity) * num(form.unit_price) - num(form.amount)) < 0.01);
@@ -3047,9 +3270,19 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
     rec.philgeps_ref = String(fd.get("philgeps_ref") || "").trim();
     rec.item_no = String(fd.get("item_no") || "").trim();
     rec.project = String(fd.get("project") || "").trim();
-    const pays = readPays();
+    const useSheet = form.classList.contains("is-expense");
+    if (useSheet) {
+      const sheet = expMount._expRead();
+      const t = expTotals(sheet);
+      rec.expense_sheet = sheet;
+      rec.amount = r2(t.budgetOut + t.owed);
+      rec.amount_paid = t.budgetOut;
+      if (!rec.description) rec.description = `Expense sheet: ${sheet.rows.length} supplier row${sheet.rows.length === 1 ? "" : "s"}${sheet.cheques.length ? `, ${sheet.cheques.length} cheque${sheet.cheques.length === 1 ? "" : "s"}` : ""}`;
+      if (!rec.project) return toast("Give the expense sheet a project name, like LGU Malolos Christmas Pack", "error");
+    } else if (hasExpSheet(e)) rec.expense_sheet = null;
+    const pays = useSheet ? [] : readPays();
     if (pays.some((p) => p.amount == null || !(Number.isFinite(p.amount) && p.amount >= 0))) return toast("Each payment needs an amount, like 500,000", "error");
-    rec.payments = pays.length ? pays : null;
+    if (!useSheet) rec.payments = pays.length ? pays : null;
     if (pays.length) rec.amount_paid = Math.round(pays.reduce((t, p) => t + p.amount, 0) * 100) / 100;
     const costing = {};
     for (const k of [...COSTING_FIELDS.map(([k]) => k), "months"]) {
@@ -3085,6 +3318,7 @@ async function onLogbookAction(ev) {
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
   if (b.dataset.lb === "more") return openRowMenu(b, entry);
   if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
+  if (b.dataset.lb === "download" && hasExpSheet(entry)) return downloadExpenseSheetXlsx(entry);
   if (b.dataset.lb === "download") return downloadLogbookXlsx([entry], `${entry.entry_type}-${entry.reference_no || entry.entry_date}`.toLowerCase().replace(/\s+/g, "-"));
   if (b.dataset.lb === "paid") {
     const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money((+entry.amount || 0) - (+entry.amount_withheld || 0)))}${entry.amount_withheld ? ` (after ${esc(money(entry.amount_withheld))} tax withheld)` : ""} and the status becomes Paid.`, confirmText: "Mark paid" });

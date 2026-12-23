@@ -1012,3 +1012,48 @@ details.costing[open] > summary, details.payments-box[open] > summary { margin-b
   .project-sum { margin: 10px 12px 0; }
 }
 @media (min-width: 721px) { #lb-project { min-width: 280px; } }
+/* Logbook form: expense sheet layout for Type = Expense */
+#lb-form.is-expense > .form-grid > :not(.keep) { display: none; }
+#lb-form:not(.is-expense) .exp-only { display: none !important; }
+#lb-form:not(.expense-simple) .exp-simple-only { display: none; }
+#lb-form:not(.is-expense):not(.expense-simple) .exp-switch { display: none; }
+.modal.wide-form { max-width: 1180px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--blue); font: inherit; cursor: pointer; text-decoration: underline; }
+.exp-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.exp-table-wrap { overflow-x: auto; }
+.exp-table { width: 100%; border-collapse: collapse; }
+.exp-table th { text-align: left; font-weight: 600; font-size: 13.5px; color: var(--muted); padding: 6px 4px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.exp-table td { padding: 4px; vertical-align: middle; }
+.exp-table .input { width: 100%; min-width: 0; }
+@media (min-width: 721px) {
+  #exp-rows { table-layout: fixed; min-width: 980px; }
+  #exp-rows th:nth-child(1) { width: 23%; } #exp-rows th:nth-child(2) { width: 13%; }
+  #exp-rows th:nth-child(3), #exp-rows th:nth-child(4) { width: 8%; }
+  #exp-rows th:nth-child(5), #exp-rows th:nth-child(6), #exp-rows th:nth-child(7) { width: 12%; }
+  #exp-rows th:nth-child(8) { width: 8%; } #exp-rows th:nth-child(9) { width: 4%; }
+}
+.exp-table tfoot td { font-size: 14px; }
+#exp-cheques td:nth-child(1) { width: 160px; } #exp-cheques td:nth-child(2) { width: 190px; }
+.exp-table tfoot td { padding: 8px 6px; border-top: 2px solid var(--border); font-weight: 650; white-space: nowrap; }
+.exp-final.is-paid .input { background: #fff7cc; border-color: #e6cf5a; }
+.exp-paid .check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.exp-paid input { width: 18px; height: 18px; accent-color: var(--brand); }
+.exp-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 14px 0; }
+.exp-box { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.exp-box b { font-size: 17px; }
+.exp-out { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--brand); border-radius: 10px; font-size: 16px; }
+.exp-out b { font-size: 19px; }
+#exp-add-row, #exp-add-cheque { margin-top: 8px; }
+@media (max-width: 720px) {
+  .exp-table thead { display: none; }
+  .exp-table, .exp-table tbody, .exp-table tfoot { display: block; }
+  .exp-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; padding: 10px 0; border-bottom: 1px dashed var(--border); }
+  .exp-table td { display: grid; gap: 3px; padding: 0; min-width: 0 !important; width: auto !important; }
+  .exp-table td::before { content: attr(data-label); font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .exp-table td[data-label=""]::before { content: none; }
+  #exp-rows td:nth-child(1), #exp-rows td:nth-child(2), #exp-cheques td:nth-child(3) { grid-column: 1 / -1; }
+  .exp-table td.exp-del { justify-self: end; align-self: end; }
+  .exp-table tfoot tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .exp-table tfoot td:first-child { grid-column: 1 / -1; }
+  .exp-table tfoot td:empty { display: none; }
+}
