@@ -965,3 +965,16 @@ html.folders-list .cat-card { padding-top: 10px; padding-bottom: 10px; }
 .view-switch button + button { border-left: 1px solid var(--border-strong); }
 .view-switch button.on { background: var(--brand-soft); color: var(--brand-dark); }
 @media (max-width: 720px) { .view-switch { display: none; } }
+/* Boxes: the person and the document fill the box width, and long names or
+   emails wrap inside the box instead of running into the next one. */
+@media (min-width: 721px) {
+  html.lists-boxes table.data td:has(> .person), html.lists-boxes table.data td:has(> .doc-cell) { display: block; padding-bottom: 8px; }
+  html.lists-boxes table.data td:has(> .person)::before, html.lists-boxes table.data td:has(> .doc-cell)::before { content: none; }
+}
+html.lists-boxes table.data .person, html.lists-boxes table.data .doc-cell { min-width: 0; }
+html.lists-boxes table.data .person > div, html.lists-boxes table.data .doc-cell > div { min-width: 0; }
+html.lists-boxes table.data .person *, html.lists-boxes table.data .doc-cell *, table.data td .person .email, table.data td .doc-cell .file { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 720px) {
+  table.data .person, table.data .doc-cell, table.data .person > div, table.data .doc-cell > div { min-width: 0; }
+}
+html.lists-boxes table.data .status-select { max-width: none; width: auto; }
