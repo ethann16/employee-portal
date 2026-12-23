@@ -3020,6 +3020,24 @@ function bindExpSheet(root) {
   // Like Excel: ↓ / Enter go to the box below in the same column, ↑ goes up.
   root.addEventListener("keydown", (ev) => {
     const el = ev.target;
+    if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && el.closest(".exp-table td")) {
+      // ← / → move to the box beside, once the cursor is at the start / end of the text.
+      if (el.type === "date" || el.tagName === "SELECT") return;
+      const isText = el.tagName === "INPUT" && el.type !== "checkbox";
+      if (isText) {
+        const a = el.selectionStart, b = el.selectionEnd, len = el.value.length;
+        if (a !== b) return;
+        if (ev.key === "ArrowLeft" && a > 0) return;
+        if (ev.key === "ArrowRight" && a < len) return;
+      }
+      const boxes = [...el.closest("tbody, tfoot").querySelectorAll('input:not([type="hidden"])')].filter((x) => x.offsetParent !== null);
+      const next = boxes[boxes.indexOf(el) + (ev.key === "ArrowRight" ? 1 : -1)];
+      if (!next) return;
+      ev.preventDefault();
+      next.focus();
+      if (next.type !== "checkbox" && next.type !== "date") { const p = ev.key === "ArrowRight" ? 0 : next.value.length; next.setSelectionRange(p, p); }
+      return;
+    }
     if (!["ArrowDown", "ArrowUp", "Enter"].includes(ev.key) || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const td = el.closest(".exp-table td");
     if (!td || el.tagName === "SELECT" || el.tagName === "BUTTON" || el.type === "checkbox" || (el.type === "date" && ev.key !== "Enter")) return;
