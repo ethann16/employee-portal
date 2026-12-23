@@ -2880,6 +2880,7 @@ function updateLogbook() {
       ${selCell("lb", e.id)}${cols.map((c) => c.cell(e, bal)).join("")}
       <td class="actions">
         ${bal > 0 ? `<button class="icon-btn" data-lb="paid" data-id="${e.id}" title="Mark fully paid">${icon("check")}</button>` : ""}
+        <button class="icon-btn" data-lb="view" data-id="${e.id}" title="View the whole entry">${icon("eye")}</button>
         <button class="icon-btn" data-lb="edit" data-id="${e.id}" title="Edit">${icon("edit")}</button>
         <button class="icon-btn" data-lb="more" data-id="${e.id}" title="More: download, duplicate, delete" aria-haspopup="menu">${icon("more")}</button>
       </td></tr>`; }).join("")}</tbody></table>`;
@@ -3011,11 +3012,12 @@ document.addEventListener("input", (e) => { if (e.target.matches?.("input[data-m
 // payments, SOP, issued cheques and the total budget out, like the office's
 // Excel expense sheet.
 // ---------------------------------------------------------------------
-const r2 = (n) => Math.round((+n || 0) * 100) / 100;
+const r2 = (n) => +(+n || 0).toFixed(2); // rounds the exact value, like Excel shows it
 const hasExpSheet = (e) => !!(e?.expense_sheet && (e.expense_sheet.rows?.length || e.expense_sheet.cheques?.length || e.expense_sheet.sop?.amount != null));
 function expTotals(s) {
   const rows = s?.rows || [], cheques = s?.cheques || [], sop = s?.sop || {};
-  const sum = (list, k) => r2(list.reduce((t, x) => t + (+x[k] || 0), 0));
+  // Sums keep full precision; only the final results are rounded, like Excel.
+  const sum = (list, k) => list.reduce((t, x) => t + (+x[k] || 0), 0);
   const t = {
     total: sum(rows, "total"), initial: sum(rows, "initial"), final: sum(rows, "final"),
     finalPaid: sum(rows.filter((x) => x.paid), "final"),
@@ -3029,11 +3031,13 @@ function expTotals(s) {
   t.sopBalance = ov.sopBalance != null ? r2(ov.sopBalance) : r2(t.sop - t.sopPaid);
   t.budgetOut = ov.budgetOut != null ? r2(ov.budgetOut) : r2(t.initial + t.finalPaid + t.sopPaid + t.other);
   t.owed = r2(t.balance + Math.max(0, t.sopBalance));
+  for (const k of ["total", "initial", "final", "finalPaid", "balance", "other"]) t[k] = r2(t[k]);
   return t;
 }
 function expSheetHtml(s) {
   s = s || {};
-  const mi = (attr, val, ph = "") => `<input class="input" ${attr} type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(val)}" placeholder="${ph}">`;
+  // data-raw keeps a value with more than 2 decimals (from Excel) until the person changes it.
+  const mi = (attr, val, ph = "") => `<input class="input" ${attr} type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(val)}" ${val != null && Math.abs(+val * 100 - Math.round(+val * 100)) > 1e-6 ? `data-raw="${+val}"` : ""} placeholder="${ph}">`;
   const row = (x = {}) => `<tr class="exp-row">
       <td data-label="Company"><input class="input" data-x="company" maxlength="200" value="${esc(x.company || "")}" list="dl-supplier"></td>
       <td data-label="Product"><input class="input" data-x="product" maxlength="200" value="${esc(x.product || "")}"></td>
@@ -3085,7 +3089,10 @@ function expSheetHtml(s) {
 }
 // Wires up the sheet inside the logbook form. Returns read() for saving.
 function bindExpSheet(root) {
-  const num = (el) => { const t = (el?.value || "").replace(/,/g, "").trim(); return t === "" ? null : +t; };
+  const num = (el) => {
+    if (el?.dataset.raw && el.value === moneyInputValue(+el.dataset.raw)) return +el.dataset.raw;
+    const t = (el?.value || "").replace(/,/g, "").trim(); return t === "" ? null : +t;
+  };
   const read = () => ({
     rows: [...root.querySelectorAll(".exp-row")].map((tr) => {
       const g = (k) => tr.querySelector(`[data-x="${k}"]`);
@@ -3195,7 +3202,8 @@ async function parseExpenseSheet(file) {
   const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", cellDates: true });
   const all = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
   const txt = (c) => String(c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
-  const n = (c) => parseNumber(c);
+  // Keep full precision from Excel (e.g. 1,173,236.475) so totals match the sheet to the centavo.
+  const n = (c) => (typeof c === "number" && Number.isFinite(c) ? c : parseNumber(c));
   const out = { rows: [], sop: {}, cheques: [], project: "" };
   // Header row: has "company" (or supplier) and "product" (or item).
   const hi = all.findIndex((r) => r.some((c) => /^(company|supplier)/.test(txt(c))) && r.some((c) => /^(product|item|description)/.test(txt(c))));
@@ -3258,6 +3266,50 @@ async function downloadExpenseSheetXlsx(e) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Expense sheet");
   XLSX.writeFile(wb, `${(e.project || "expense-sheet").replace(/[\\/:*?"<>|]+/g, "-")}-${localDay(new Date().toISOString())}.xlsx`);
+}
+
+// Read-only view of a whole logbook entry (no editing), like a preview.
+function openLogbookView(e) {
+  const row = (label, val) => (val == null || val === "" ? "" : `<div class="lv-row"><div class="lv-label">${label}</div><div class="lv-val">${val}</div></div>`);
+  const mn = (v) => (v == null || v === "" ? "" : esc(money(v)));
+  const pays = paymentsOf(e), c = e.costing, sheet = hasExpSheet(e) ? e.expense_sheet : null;
+  const t = sheet ? expTotals(sheet) : null;
+  const tbl = (head, rows, foot = "") => `<div class="table-wrap"><table class="data lv-table"><thead><tr>${head.map((h) => `<th class="${/price|quantity|total|initial|final|amount|cheque/i.test(h) ? "num" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
+  const m = openModal(`
+    <div class="modal-head">${icon("eye")}<h2>${esc(e.entry_type)}${e.project ? ` · ${esc(e.project)}` : ""}</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body stack lv">
+      <div class="lv-grid">
+        ${row("Date", esc(fmtDay(e.entry_date)))}
+        ${row("Type", `<span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span>`)}
+        ${row("Status", `<span class="badge lbs-${slug(e.status)}">${esc(e.status)}</span>`)}
+        ${row("Project", esc(e.project))}
+        ${row("Agency / customer", esc(e.agency))}${row("School", esc(e.school))}${row("Supplier", esc(e.supplier))}
+        ${row("City", esc(e.city))}${row("Contact number", esc(e.contact_number))}
+        ${row("Reference", esc(e.reference_no))}${row("PhilGEPS ref", esc(e.philgeps_ref))}${row("Item no.", esc(e.item_no))}
+        ${row(sheet ? "Description" : "Item &amp; description", esc(e.description))}
+        ${!sheet ? row("Quantity", e.quantity != null ? `${esc(moneyInputValue(e.quantity))} ${esc(e.unit || "")}` : esc(e.unit || "")) + row("Unit price", mn(e.unit_price)) : ""}
+        ${row(sheet ? "Everything it costs" : "Amount", mn(e.amount))}${row(sheet ? "Total budget out" : "Paid", mn(e.amount_paid))}${row("Tax withheld", mn(e.amount_withheld))}
+        ${row("Balance", balanceOf(e) ? `<b>${mn(balanceOf(e))}</b>` : "")}${row("Due date", e.due_date ? esc(fmtDay(e.due_date)) : "")}
+        ${row("ABC", mn(e.abc))}${row("Bid price", mn(e.bid_price))}${row("Bid security", mn(e.bid_security))}
+        ${BID_DATES.map(([k, l]) => row(l, e[k] ? esc(fmtDateTime(e[k])) : "")).join("")}
+        ${row("Notes", e.notes ? esc(e.notes).replace(/\n/g, "<br>") : "")}
+        ${row("Added", e.created_at ? `${esc(fmtDateTime(e.created_at))}${e.created_by_name ? ` by ${esc(e.created_by_name)}` : ""}` : "")}
+      </div>
+      ${sheet ? `<div class="section-mini">Suppliers and products</div>
+        ${tbl(["Company", "Product", "Unit price", "Quantity", "Total", "Initial", "Final", "Paid?"], (sheet.rows || []).map((x) => `<tr><td>${esc(x.company)}</td><td>${esc(x.product)}</td><td class="num">${esc(moneyInputValue(x.unit_price))}</td><td class="num">${esc(moneyInputValue(x.quantity))}</td><td class="num">${mn(x.total)}</td><td class="num">${mn(x.initial)}</td><td class="num ${x.paid ? "lv-paid" : ""}">${mn(x.final)}</td><td>${x.paid ? "PAID" : ""}</td></tr>`).join(""),
+          `<tfoot><tr><td colspan="4"><b>Total</b></td><td class="num"><b>${mn(t.total)}</b></td><td class="num"><b>${mn(t.initial)}</b></td><td class="num"><b>${mn(t.final)}</b></td><td></td></tr></tfoot>`)}
+        <div class="lv-boxes">
+          <div class="exp-box"><div class="muted">Balance</div><b>${mn(t.balance)}</b><div class="small muted">Final payments not yet paid</div></div>
+          <div class="exp-box"><div class="muted">SOP</div><div>SOP <b>${mn(t.sop) || "₱0.00"}</b></div><div>Paid <b>${mn(t.sopPaid) || "₱0.00"}</b></div><div>Balance <b>${mn(t.sopBalance)}</b></div></div>
+        </div>
+        ${(sheet.cheques || []).length ? `<div class="section-mini">Issued cheques / payments</div>${tbl(["Date", "Issued cheque / payment", "Details"], sheet.cheques.map((x) => `<tr><td class="nowrap">${x.date ? esc(fmtDay(x.date)) : ""}</td><td class="num">${mn(x.amount)}</td><td>${esc(x.details)}</td></tr>`).join(""), `<tfoot><tr><td><b>Other expenses</b></td><td class="num"><b>${mn(t.other)}</b></td><td></td></tr></tfoot>`)}` : ""}
+        <div class="exp-out">Total budget out: <b>${mn(t.budgetOut)}</b></div>` : ""}
+      ${pays.length ? `<div class="section-mini">Payments</div>${tbl(["Date", "Amount", "How", "Details"], pays.map((p) => `<tr><td class="nowrap">${p.date ? esc(fmtDay(p.date)) : ""}</td><td class="num">${mn(p.amount)}</td><td>${esc(p.method || "")}</td><td>${esc(p.details || "")}</td></tr>`).join(""))}` : ""}
+      ${c ? `<div class="section-mini">Costing and income</div><div class="lv-grid">${COSTING_FIELDS.map(([k, l]) => row(l, mn(c[k]))).join("")}${row("Interest months", c.months != null ? esc(String(c.months)) : "")}${costingIncome(c) != null ? row("Income", `<b>${mn(costingIncome(c))}</b> (${esc(pctOf(costingIncome(c), c.net))} of net)`) + row("Income + royalty + interest", `${mn(costingPlus(c))} (${esc(pctOf(costingPlus(c), c.net))} of net)`) : ""}</div>` : ""}
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Close</button><button class="btn" id="lv-dl">${icon("download")} Download Excel</button>${hasLogbook() ? `<button class="btn primary" id="lv-edit">${icon("edit")} Edit</button>` : ""}</div>`, sheet ? "wide-form" : "medium");
+  $("#lv-dl", m.el).addEventListener("click", () => (sheet ? downloadExpenseSheetXlsx(e) : downloadLogbookXlsx([e], `${e.entry_type}-${e.reference_no || e.entry_date}`.toLowerCase().replace(/\s+/g, "-"))));
+  $("#lv-edit", m.el)?.addEventListener("click", () => { m.close(); openLogbookForm(e); });
 }
 
 function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
@@ -3471,6 +3523,7 @@ async function onLogbookAction(ev) {
   if (b.dataset.lb === "edit") return openLogbookForm(entry);
   if (b.dataset.lb === "more") return openRowMenu(b, entry);
   if (b.dataset.lb === "copy") return openLogbookForm(null, entry);
+  if (b.dataset.lb === "view") return openLogbookView(entry);
   if (b.dataset.lb === "download" && hasExpSheet(entry)) return downloadExpenseSheetXlsx(entry);
   if (b.dataset.lb === "download") return downloadLogbookXlsx([entry], `${entry.entry_type}-${entry.reference_no || entry.entry_date}`.toLowerCase().replace(/\s+/g, "-"));
   if (b.dataset.lb === "paid") {

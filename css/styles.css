@@ -1079,3 +1079,12 @@ details.costing[open] > summary, details.payments-box[open] > summary { margin-b
 .ns-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .nn-text { min-height: 280px; font-size: 15px; line-height: 1.5; }
 .ns-grid thead th:first-child { position: sticky; left: 0; z-index: 2; }
+/* Logbook: read-only View of an entry */
+.lv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 24px; }
+.lv-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.lv-label { color: var(--muted); font-weight: 600; font-size: 13.5px; }
+.lv-val { overflow-wrap: anywhere; }
+.lv-table td.lv-paid { background: #fff7cc; }
+.lv-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.lv > *, .lv .table-wrap { flex: none; }
+.lv .table-wrap { overflow: visible; min-height: auto; }
