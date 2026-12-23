@@ -1644,7 +1644,7 @@ function openNewSheet() {
     m.close();
     addToQueue([new File([buf], name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })]);
     $("#queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    toast("Added to your upload list. Choose the month and folder, then press Send.", "success");
+    toast("Added to your upload list. Choose the month and folder, then press Upload.", "success");
   });
 }
 function openNewNote() {
@@ -1663,7 +1663,7 @@ function openNewNote() {
     m.close();
     addToQueue([new File([text.replace(/\n/g, "\r\n")], `${title.replace(/[\\/:*?"<>|]+/g, "-")}.txt`, { type: "text/plain" })]);
     $("#queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    toast("Added to your upload list. Choose the month and folder, then press Send.", "success");
+    toast("Added to your upload list. Choose the month and folder, then press Upload.", "success");
   });
 }
 
@@ -3918,6 +3918,17 @@ const GUIDE = [
       <li>Add a short note if it helps (optional), then press <b>Upload</b>.</li>
     </ol>
     <p class="tip"><b>Good to know:</b> files are never overwritten. Every upload is kept as its own version.</p>` },
+  { id: "type-file", for: "all", ic: "sheet", title: "Type a new file (no file to upload)", go: "files", body: `
+    <p>No file yet? Make one in the portal. Open <b>My files</b><span class="admin-only"> (<b>Upload &amp; my files</b>)</span> and, under the big box, press:</p>
+    <ul class="plain">
+      <li><b>New sheet (Excel):</b> rows and columns like Excel. Type the column names in the first row. Use the <b>arrow keys</b> or <b>Enter</b> to move between boxes. The <b>Total</b> row adds up the numbers for you. <b>Add a row</b> and <b>Add a column</b> make it bigger.</li>
+      <li><b>New note (text):</b> a plain page to type on, for notes, reminders or minutes.</li>
+    </ul>
+    <ol class="steps">
+      <li>Give it a <b>file name</b> and type your content.</li>
+      <li>Press <b>Add to my upload list</b>. It becomes a normal file (Excel or text).</li>
+      <li>Choose the <b>month</b> and <b>folder</b>, then press <b>Upload</b>, the same as any other file.</li>
+    </ol>` },
   { id: "version", for: "all", ic: "history", title: "Fix or update a file you already sent", go: "files", body: `
     <ol class="steps">
       <li>In <b>My files</b>, find the file in <b>My submissions</b>.</li>
@@ -3984,12 +3995,45 @@ const GUIDE = [
       <li><b>Several entries at once:</b> tick the boxes on the left, then Change status, Download Excel or Delete.</li>
       <li><b>Added by</b> filter: see only what one person entered.</li>
       <li><b>Private:</b> only administrators and logins given logbook access (like the Bookkeeper) can see the logbook.</li>
+    </ul>
+    <p><b>Extra boxes in New entry</b> (all optional):</p>
+    <ul class="plain">
+      <li><b>Project:</b> groups entries of one job (for example "LGU Malolos Christmas Pack"). Pick it in the <b>Project</b> filter to see the job's total, paid and still to pay.</li>
+      <li><b>Item no., Quantity, Unit, Unit price:</b> quantity × unit price fills in the Amount for you (you can still type your own).</li>
+      <li><b>Payments:</b> list each payment (Initial, Final, cheques) with its date, cash or cheque, and details. Together they make "Amount paid so far".</li>
+      <li><b>Costing and income:</b> see "Work out costing and income" below.</li>
+    </ul>` },
+  { id: "expense", for: "all", ic: "csv", title: "Record team / project expenses (expense sheet)", go: "logbook", body: `
+    <p>For a project's expenses, like your Excel expense sheet:</p>
+    <ol class="steps">
+      <li>In <b>Logbook</b>, press <b>New entry</b> and choose Type <b>Expense</b>. The form changes to the expense sheet.</li>
+      <li>Type the <b>Project</b> name.</li>
+      <li><b>Suppliers and products:</b> one row per company: Product, Unit price, Quantity, Total, Initial, Final. Tick <b>Paid</b> when the final payment is paid (the Final box turns yellow). Total fills in from unit price × quantity.</li>
+      <li><b>SOP:</b> type the SOP and how much is paid; the balance is worked out.</li>
+      <li><b>Issued cheques / payments:</b> date, amount and details (DP for PVC, bid docs, performance bond…). Their total is <b>Other expenses</b>.</li>
+      <li>Press <b>Add entry</b>.</li>
+    </ol>
+    <ul class="plain">
+      <li><b>Worked out for you:</b> column totals, <b>Balance</b> (finals not yet paid), SOP balance, Other expenses and <b>Total budget out</b> (initial payments + paid finals + SOP paid + other expenses).</li>
+      <li><b>Want a different number?</b> Type over any worked-out number. It gets an orange border; press <b>Auto</b> to go back to the worked-out number.</li>
+      <li><b>Move like Excel:</b> ↑ ↓ ← → and Enter move between boxes. Enter on the last row adds a new row.</li>
+      <li><b>Already have the Excel file?</b> Press <b>Fill from Excel file</b> in the form, or use <b>Import</b>: an expense sheet opens this form already filled in. Check it, then press Add entry.</li>
+      <li><b>Download (Excel)</b> in the ${icon("more")} menu gives it back in the same layout.</li>
+      <li>Prefer the old form? Press <b>Use the regular form</b> under the project name.</li>
+    </ul>` },
+  { id: "costing", for: "all", ic: "csv", title: "Work out costing and income", go: "logbook", body: `
+    <p>In <b>New entry</b>, open <b>Costing and income</b> (optional). It follows your costing sheet:</p>
+    <ul class="plain">
+      <li><b>Canvas price per unit</b> (what the supplier charges), <b>Capital</b>, <b>Tax</b>, <b>Net</b>, <b>Royalty</b>, <b>Interest</b>, <b>Resibo</b>, <b>SOP</b> and <b>Other expenses</b>.</li>
+      <li><b>Work it out with the usual rates</b> fills them in: tax 6% of the amount before VAT, royalty 4%, resibo 1.5% and SOP 25% of net, interest 2% a month of capital. Change any number afterwards.</li>
+      <li><b>Income</b> (net minus all costs) and <b>Income + royalty + interest</b> show as you type, with the % of net. They also show in the logbook list and in Download Excel.</li>
     </ul>` },
   { id: "import", for: "all", ic: "upload", title: "Fill the logbook from a file (Import)", go: "logbook", body: `
     <p>No need to type everything. In <b>Logbook</b>, press <b>Import</b>:</p>
     <ul class="plain">
       <li><b>Excel or CSV list:</b> every row becomes an entry. Check the preview, fix any column that matched wrongly, then press <b>Add … entries</b>.</li>
       <li><b>Excel file with several tabs:</b> all tabs are imported together (empty tabs are skipped). To bring in just one tab, or fix its column matches, pick it in <b>Sheet (tab)</b>.</li>
+      <li><b>Project expense sheet</b> (Company, Product, Initial, Final, SOP, cheques): the <b>Expense</b> form opens already filled in. Check it, then press <b>Add entry</b>.</li>
       <li><b>PhilGEPS bid notice (PDF):</b> a new Bid opens with the reference number, agency, ABC, deadline and opening already filled in. Check it, then press <b>Add entry</b>.</li>
       <li><b>Notice open on the PhilGEPS website?</b> Select all the text, copy, and paste it under "Or paste the bid notice text".</li>
     </ul>
@@ -4159,6 +4203,9 @@ const BOT_KEYS = {
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
   phone: "phone app install notification alert iphone android mobile", backup: "backup save download everything zip",
   navigate: "find way around menu navigate where page more bottom bar sidebar home back lost help layout arrange arrangement view table boxes box cards columns list grid look",
+  "type-file": "type new sheet note blank create make write typing manual manually input area excel without file",
+  expense: "expense expenses team project sheet company product initial final sop cheque check issued budget out balance other paid yellow christmas pack",
+  costing: "costing cost canvas capital royalty resibo sop income interest net tax profit margin",
   activity: "history log activity who did what audit track changes sign in login deleted edited",
 };
 
