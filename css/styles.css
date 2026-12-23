@@ -978,3 +978,8 @@ html.lists-boxes table.data .person *, html.lists-boxes table.data .doc-cell *, 
   table.data .person, table.data .doc-cell, table.data .person > div, table.data .doc-cell > div { min-width: 0; }
 }
 html.lists-boxes table.data .status-select { max-width: none; width: auto; }
+/* Logbook form: optional costing section */
+details.costing { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+details.costing > summary { cursor: pointer; padding: 4px 0; list-style-position: inside; }
+details.costing[open] > summary { margin-bottom: 10px; }
+.costing-sum { font-size: 15px; padding: 8px 0; }
