@@ -3506,19 +3506,21 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   form.addEventListener("input", (ev) => { if (ev.target.name?.startsWith("c_")) showSum(); });
   // Payments: each row is one payment; together they make "Amount paid so far".
   const PAY_METHODS = ["Cash", "Cheque", "Bank transfer", "GCash", "Other"];
-  const payRow = (p = {}) => `<div class="pay-row">
+  const payRow = (p = {}) => { const other = p.method && !PAY_METHODS.includes(p.method) ? p.method : ""; const sel = other ? "Other" : p.method; return `<div class="pay-row">
       <label class="field"><span>Date</span><input type="date" class="input" data-pay="date" value="${esc(p.date || "")}"></label>
       <label class="field"><span>Amount (${esc(CURRENCY)})</span><input class="input" data-pay="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(p.amount)}"></label>
-      <label class="field"><span>How</span><select class="select" data-pay="method"><option value=""></option>${PAY_METHODS.map((x) => `<option ${x === p.method ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label class="field"><span>How</span><select class="select" data-pay="method"><option value=""></option>${PAY_METHODS.map((x) => `<option ${x === sel ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <input class="input pay-other" data-pay="other" maxlength="60" value="${esc(other)}" placeholder="Type how it was paid" aria-label="Type how it was paid" ${sel === "Other" ? "" : "hidden"}></label>
       <label class="field grow"><span>Details</span><input class="input" data-pay="details" maxlength="200" value="${esc(p.details || "")}" placeholder="e.g. Initial, Final, cheque no., DP for PVC"></label>
       <button type="button" class="icon-btn" data-pay-del title="Remove this payment" aria-label="Remove this payment">${icon("x")}</button>
-    </div>`;
+    </div>`; };
   const payBox = $("#pay-rows", m.el);
   payBox.innerHTML = paymentsOf(e).map(payRow).join("");
   const readPays = () => [...payBox.querySelectorAll(".pay-row")].map((r) => {
     const g = (k) => r.querySelector(`[data-pay="${k}"]`).value.trim();
     const amt = g("amount").replace(/,/g, "");
-    return { date: g("date") || null, amount: amt === "" ? null : +amt, method: g("method"), details: g("details") };
+    // "Other" means the person types the method themselves.
+    return { date: g("date") || null, amount: amt === "" ? null : +amt, method: g("method") === "Other" ? g("other") : g("method"), details: g("details") };
   }).filter((p) => p.amount != null || p.details || p.date);
   const syncPaid = () => {
     const pays = readPays().filter((p) => Number.isFinite(p.amount));
@@ -3530,6 +3532,12 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   $("#pay-add", m.el).addEventListener("click", () => { payBox.insertAdjacentHTML("beforeend", payRow({ date: localDay(new Date().toISOString()) })); payBox.lastElementChild.querySelector('[data-pay="amount"]').focus(); });
   payBox.addEventListener("click", (ev) => { const d = ev.target.closest("[data-pay-del]"); if (d) { d.closest(".pay-row").remove(); syncPaid(); } });
   payBox.addEventListener("input", syncPaid);
+  payBox.addEventListener("change", (ev) => {
+    if (ev.target.dataset.pay !== "method") return;
+    const o = ev.target.closest(".pay-row").querySelector('[data-pay="other"]');
+    o.hidden = ev.target.value !== "Other";
+    if (!o.hidden) o.focus();
+  });
   $("#c-fill", m.el).addEventListener("click", () => {
     const amt = num(form.amount), q = num(form.quantity), cu = cval("canvas_unit"), months = cval("months") ?? 3;
     if (amt == null) return toast("Fill in the Amount first", "error");
@@ -3588,6 +3596,8 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
       if (!rec.project) return toast("Give the expense sheet a project name, like LGU Malolos Christmas Pack", "error");
     } else if (hasExpSheet(e)) rec.expense_sheet = null;
     const pays = useSheet ? [] : readPays();
+    const noOther = useSheet ? null : [...payBox.querySelectorAll(".pay-row")].find((r) => r.querySelector('[data-pay="method"]').value === "Other" && !r.querySelector('[data-pay="other"]').value.trim());
+    if (noOther) { noOther.querySelector('[data-pay="other"]').focus(); return toast("You picked Other under How. Type how it was paid, like Online banking or PayMaya", "error"); }
     if (pays.some((p) => p.amount == null || !(Number.isFinite(p.amount) && p.amount >= 0))) return toast("Each payment needs an amount, like 500,000", "error");
     if (!useSheet) rec.payments = pays.length ? pays : null;
     if (pays.length) rec.amount_paid = Math.round(pays.reduce((t, p) => t + p.amount, 0) * 100) / 100;
@@ -4167,7 +4177,7 @@ const GUIDE = [
       <li><b>Project:</b> groups entries of one job (for example "LGU Malolos Christmas Pack"). Pick it in the <b>Project</b> filter to see the job's total, paid and still to pay.</li>
       <li><b>Item no., Quantity, Unit, Unit price:</b> quantity × unit price fills in the Amount for you (you can still type your own).</li>
       <li><b>Several items:</b> choose Type <b>Collection</b>, <b>Quotation</b>, <b>Purchase Order</b>, <b>Delivery</b> or <b>Invoice</b> and an <b>Items</b> table appears: one row per item (item no., description, quantity, unit, unit price, amount). Each amount is quantity × unit price, and the <b>Total</b> becomes the entry's Amount. Arrow keys and Enter move between boxes like Excel, and Enter on the last row adds a row. You can type over any amount or the Total; press <b>Auto</b> to go back to the worked-out total. Download Excel puts the items on an "Items" tab.</li>
-      <li><b>Payments:</b> list each payment (Initial, Final, cheques) with its date, cash or cheque, and details. Together they make "Amount paid so far".</li>
+      <li><b>Payments:</b> list each payment (Initial, Final, cheques) with its date, how it was paid (cash, cheque… or pick <b>Other</b> and type it), and details. Together they make "Amount paid so far".</li>
       <li><b>Costing and income:</b> see "Work out costing and income" below.</li>
     </ul>` },
   { id: "expense", for: "all", ic: "csv", title: "Record team / project expenses (expense sheet)", go: "logbook", body: `

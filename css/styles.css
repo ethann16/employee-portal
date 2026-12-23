@@ -1102,3 +1102,5 @@ details.costing[open] > summary, details.payments-box[open] > summary { margin-b
   #it-table tfoot tr { grid-template-columns: 1fr; }
   #it-table tfoot td:first-child { display: none; }
 }
+.pay-other { margin-top: 6px; }
+.pay-row { align-items: start; } .pay-row [data-pay-del] { margin-top: 28px; }
