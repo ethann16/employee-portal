@@ -983,3 +983,14 @@ details.costing { border: 1px solid var(--border); border-radius: 10px; padding:
 details.costing > summary { cursor: pointer; padding: 4px 0; list-style-position: inside; }
 details.costing[open] > summary { margin-bottom: 10px; }
 .costing-sum { font-size: 15px; padding: 8px 0; }
+/* Phone cards: label on the left, values stacked on the right (cells with
+   several lines, like amount + bid + ABC, stay inside the card). */
+@media (max-width: 720px) {
+  table.data td { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; row-gap: 0; align-items: start; text-align: left; justify-content: stretch; justify-items: start; grid-auto-rows: min-content; }
+  table.data td > * { grid-column: 2; }
+  table.data td::before { grid-column: 1; grid-row: 1 / span 4; padding-top: 2px; }
+  table.data td[data-label=""], table.data td.sel-cell, table.data td:has(.doc-cell), table.data td:has(.person):first-child { display: block; }
+  table.data td.actions { display: flex; }
+  table.data td.blank, table.data td:empty { display: none; }
+  table.data td .nowrap { white-space: normal; }
+}

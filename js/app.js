@@ -2784,6 +2784,8 @@ function costingIncome(c) {
   if (!c || c.net == null) return null;
   return Math.round((c.net - COSTING_COSTS.reduce((t, k) => t + (+c[k] || 0), 0)) * 100) / 100;
 }
+// The sheet's second total: income plus royalty plus interest.
+const costingPlus = (c) => { const inc = costingIncome(c); return inc == null ? null : Math.round((inc + (+c.royalty || 0) + (+c.interest || 0)) * 100) / 100; };
 const pctOf = (part, whole) => (whole ? `${(Math.round((part / whole) * 10000) / 100).toFixed(2)}%` : "");
 
 function lbColumns(admin) {
@@ -2796,7 +2798,7 @@ function lbColumns(admin) {
     { key: "ref", label: "Reference", cell: (e) => `<td>${esc(e.reference_no)}${e.item_no ? `<div class="small faint">Item ${esc(e.item_no)}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>` },
     { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
     { key: "qty", label: "Quantity", num: true, cell: (e) => `<td class="num">${e.quantity != null ? `<span class="nowrap">${esc(moneyInputValue(e.quantity))}${e.unit ? ` ${esc(e.unit)}` : ""}</span>` : esc(e.unit || "")}${e.unit_price != null ? `<div class="small faint nowrap">@ ${esc(money(e.unit_price))}</div>` : ""}</td>` },
-    { key: "income", label: "Income", num: true, cell: (e) => { const inc = costingIncome(e.costing); return `<td class="num">${inc != null ? `<span class="nowrap">${esc(money(inc))}</span><div class="small faint nowrap">${esc(pctOf(inc, e.costing.net))} of net</div>` : ""}${e.costing?.capital != null ? `<div class="small faint nowrap">Capital ${esc(money(e.costing.capital))}</div>` : ""}</td>`; } },
+    { key: "income", label: "Income", num: true, cell: (e) => { const inc = costingIncome(e.costing); return `<td class="num">${inc != null ? `<span class="nowrap">${esc(money(inc))}</span><div class="small faint nowrap">${esc(pctOf(inc, e.costing.net))} of net</div><div class="small faint" title="Income + royalty + interest">With royalty + interest ${esc(money(costingPlus(e.costing)))} (${esc(pctOf(costingPlus(e.costing), e.costing.net))})</div>` : ""}${e.costing?.capital != null ? `<div class="small faint nowrap">Capital ${esc(money(e.costing.capital))}</div>` : ""}</td>`; } },
     { key: "amount", label: "Amount", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount))}</span>${e.bid_price != null ? `<div class="small faint nowrap">Bid ${esc(money(e.bid_price))}</div>` : ""}${e.abc ? `<div class="small faint nowrap">ABC ${esc(money(e.abc))}</div>` : ""}</td>` },
     { key: "paid", label: "Paid", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount_paid))}</span>${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax</div>` : ""}</td>` },
     { key: "balance", label: "Balance", num: true, cell: (e, bal) => `<td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>` },
@@ -2936,7 +2938,7 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   const showSum = () => {
     const c = Object.fromEntries(COSTING_FIELDS.map(([k]) => [k, cval(k)]));
     const inc = costingIncome(c);
-    $("#c-sum", m.el).innerHTML = inc == null ? `<span class="muted">Fill in Net to see the income.</span>` : `Income: <b>${esc(money(inc))}</b> <span class="muted">(${esc(pctOf(inc, c.net))} of net)</span>`;
+    $("#c-sum", m.el).innerHTML = inc == null ? `<span class="muted">Fill in Net to see the income.</span>` : `Income: <b>${esc(money(inc))}</b> <span class="muted">(${esc(pctOf(inc, c.net))} of net)</span><br>Income + royalty + interest: <b>${esc(money(costingPlus(c)))}</b> <span class="muted">(${esc(pctOf(costingPlus(c), c.net))} of net)</span>`;
   };
   showSum();
   form.addEventListener("input", (ev) => { if (ev.target.name?.startsWith("c_")) showSum(); });
@@ -3034,8 +3036,8 @@ async function onLogbookAction(ev) {
 }
 
 function logbookCsv(list) {
-  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income"],
-    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? ""])];
+  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income", "Income + royalty + interest"],
+    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? "", costingPlus(e.costing) ?? ""])];
 }
 
 function exportLogbookCsv() {
