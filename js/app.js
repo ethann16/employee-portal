@@ -3007,6 +3007,22 @@ function bindExpSheet(root) {
     root._expShow();
   });
   root.addEventListener("change", () => root._expShow());
+  // Like Excel: ↓ / Enter go to the box below in the same column, ↑ goes up.
+  root.addEventListener("keydown", (ev) => {
+    const el = ev.target;
+    if (!["ArrowDown", "ArrowUp", "Enter"].includes(ev.key) || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const td = el.closest(".exp-table td");
+    if (!td || el.tagName === "SELECT" || el.tagName === "BUTTON" || el.type === "checkbox" || (el.type === "date" && ev.key !== "Enter")) return;
+    const tr = td.parentElement, col = [...tr.children].indexOf(td);
+    const go = ev.key === "ArrowUp" ? tr.previousElementSibling : tr.nextElementSibling;
+    ev.preventDefault();
+    if (go) return go.children[col]?.querySelector("input")?.focus();
+    if (ev.key === "Enter") { // Enter on the last row adds a new row
+      const add = tr.closest("#exp-rows") ? $("#exp-add-row", root) : $("#exp-add-cheque", root);
+      add.click();
+      tr.parentElement.lastElementChild.children[col]?.querySelector("input")?.focus();
+    }
+  });
   root.addEventListener("click", (ev) => {
     const d = ev.target.closest("[data-exp-del]");
     if (d) { d.closest("tr").remove(); root._expShow(); }
