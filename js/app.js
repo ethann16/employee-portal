@@ -68,7 +68,7 @@ const state = {
   prefs: {},
   prefsDb: false,
   arrange: null,
-  lbFilters: { month: "", type: "", status: "", person: "", q: "", view: "" },
+  lbFilters: { month: "", type: "", status: "", person: "", q: "", view: "", project: "" },
   ctFilters: { kind: "", q: "" },
   lastMonth: "",
   lastCategory: "",
@@ -2629,6 +2629,7 @@ function renderLogbookPanel(body) {
         <label class="field">Type<select class="select" id="lb-type"><option value="">All types</option>${LB_TYPES.map((t) => `<option ${t === f.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label class="field">Status<select class="select" id="lb-status"><option value="">Any status</option>${LB_STATUSES.map((t) => `<option ${t === f.status ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         ${admin ? `<label class="field">Added by<select class="select" id="lb-person"></select></label>` : ""}
+        <label class="field">Project<select class="select" id="lb-project"></select></label>
         <label class="field grow">Search<input class="input search" id="lb-q" placeholder="Agency, school, supplier, city, number, reference" value="${esc(f.q)}"></label>
         <div style="display:flex;gap:8px">
           <button class="btn" id="lb-all">All months</button>
@@ -2639,12 +2640,14 @@ function renderLogbookPanel(body) {
           <button class="btn primary" id="lb-add">${icon("plus")} New entry</button>
         </div>
       </div>
+      <div id="lb-project-sum"></div>
       <div class="table-wrap" id="lb-table"></div>
       <div class="preview-note" id="lb-foot" style="border-top:1px solid var(--border);border-bottom:none"></div>
     </section>`;
   const bind = (id, key, ev = "change") => $(id).addEventListener(ev, (e) => { f[key] = e.target.value; updateLogbook(); });
   bind("#lb-month", "month"); bind("#lb-type", "type"); bind("#lb-status", "status"); bind("#lb-q", "q", "input");
   if (admin) bind("#lb-person", "person");
+  $("#lb-project").addEventListener("change", (e) => { f.project = e.target.value; if (f.project) { f.month = ""; $("#lb-month").value = ""; } updateLogbook(); });
   $("#lb-views").addEventListener("click", (e) => {
     const b = e.target.closest("[data-view]");
     if (!b) return;
@@ -2663,6 +2666,28 @@ function renderLogbookPanel(body) {
   updateLogbook();
 }
 
+// Projects group entries (for example every supplier and expense of one job).
+const lbProjects = () => [...new Map(state.logbook.filter((e) => (e.project || "").trim()).map((e) => [e.project.trim().toLowerCase(), e.project.trim()])).values()].sort((a, b) => a.localeCompare(b));
+const paymentsOf = (e) => (Array.isArray(e.payments) ? e.payments.filter((p) => p && p.amount != null) : []);
+function projectSummaryHtml(name) {
+  const list = state.logbook.filter((e) => (e.project || "").trim().toLowerCase() === name.toLowerCase());
+  const sum = (fn) => list.reduce((t, e) => t + (+fn(e) || 0), 0);
+  const total = sum((e) => e.amount), paid = sum((e) => e.amount_paid), bal = sum(balanceOf);
+  const pays = list.flatMap((e) => paymentsOf(e).map((p) => ({ ...p, who: e.supplier || e.agency || e.description || e.entry_type })));
+  return `<div class="project-sum">
+    <div class="project-sum-head">${icon("folder")} <b>${esc(name)}</b> <span class="muted">· ${list.length} entr${list.length === 1 ? "y" : "ies"}</span></div>
+    <div class="project-sum-nums">
+      <div><span class="muted">Total</span><b>${esc(money(total))}</b></div>
+      <div><span class="muted">Paid</span><b>${esc(money(paid))}</b></div>
+      <div><span class="muted">Still to pay</span><b class="${bal > 0 ? "danger-text" : ""}">${esc(money(bal))}</b></div>
+      <div><span class="muted">Payments made</span><b>${pays.length}</b></div>
+    </div>
+    ${pays.length ? `<details><summary>See all payments</summary><table class="data"><thead><tr><th>Date</th><th>For</th><th>How</th><th>Details</th><th class="num">Amount</th></tr></thead><tbody>
+      ${pays.sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((p) => `<tr><td class="nowrap">${esc(p.date ? fmtDay(p.date) : "")}</td><td>${esc(p.who)}</td><td>${esc(p.method || "")}</td><td>${esc(p.details || "")}</td><td class="num nowrap">${esc(money(p.amount))}</td></tr>`).join("")}
+    </tbody></table></details>` : ""}
+  </div>`;
+}
+
 function filteredLogbook(ignoreView = false) {
   const f = ignoreView ? { ...state.lbFilters, view: "" } : state.lbFilters;
   const q = f.q.trim().toLowerCase();
@@ -2671,11 +2696,12 @@ function filteredLogbook(ignoreView = false) {
   if (f.type) rows = rows.filter((e) => e.entry_type === f.type);
   if (f.status) rows = rows.filter((e) => e.status === f.status);
   if (f.person) rows = rows.filter((e) => e.created_by === f.person);
+  if (f.project) rows = rows.filter((e) => (e.project || "").trim().toLowerCase() === f.project.toLowerCase());
   if (f.view === "receivable") rows = rows.filter(isReceivable);
   if (f.view === "payable") rows = rows.filter(isPayable);
   if (f.view === "bids") rows = rows.filter(isOpenBid);
   if (f.view === "due") rows = rows.filter((e) => balanceOf(e) > 0 && e.due_date && daysUntil(e.due_date) <= 14);
-  if (q) rows = rows.filter((e) => [e.philgeps_ref, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
+  if (q) rows = rows.filter((e) => [e.project, e.philgeps_ref, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.description, e.notes, e.created_by_name].some((s) => (s || "").toLowerCase().includes(q)));
   if (f.view === "bids") return rows.sort((a, b) => (nextBidDate(a)?.at || "9999").localeCompare(nextBidDate(b)?.at || "9999"));
   if (f.view) return rows.sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
   return rows.sort((a, b) => (b.entry_date || "").localeCompare(a.entry_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
@@ -2709,8 +2735,15 @@ function updateLogbook() {
     personSel.innerHTML = `<option value="">Bookkeeper &amp; Admin</option>${people.map((p) => `<option value="${p.id}">${esc(p.full_name || p.email)}</option>`).join("")}`;
     personSel.value = state.lbFilters.person;
   }
+  const projSel = $("#lb-project");
+  if (projSel) {
+    const names = lbProjects();
+    if (state.lbFilters.project && !names.some((n) => n.toLowerCase() === state.lbFilters.project.toLowerCase())) state.lbFilters.project = "";
+    projSel.innerHTML = `<option value="">All projects</option>${names.map((n) => `<option ${n.toLowerCase() === state.lbFilters.project.toLowerCase() ? "selected" : ""}>${esc(n)}</option>`).join("")}`;
+  }
   const rows = filteredLogbook();
   const periodRows = filteredLogbook(true);
+  $("#lb-project-sum").innerHTML = state.lbFilters.project ? projectSummaryHtml(state.lbFilters.project) : "";
   const of = (types) => periodRows.filter((e) => types.includes(e.entry_type));
   const total = (list, field = "amount") => list.reduce((s, e) => s + (+e[field] || 0), 0);
   const collected = total(of(["Collection"]));
@@ -2791,7 +2824,7 @@ const pctOf = (part, whole) => (whole ? `${(Math.round((part / whole) * 10000) /
 function lbColumns(admin) {
   return [
     { key: "date", label: "Date", always: true, cell: (e) => `<td class="lb-date">${esc(fmtDay(e.entry_date))}${e.created_at ? `<div class="small faint" title="Added to the portal ${esc(fmtDate(e.created_at))}">Added ${esc(fmtDateTime(e.created_at))}${admin && e.created_by_name ? ` by ${esc(e.created_by_name)}` : ""}</div>` : ""}</td>` },
-    { key: "type", label: "Type", cell: (e) => `<td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span></td>` },
+    { key: "type", label: "Type", cell: (e) => `<td><span class="badge lb-${slug(e.entry_type)}">${esc(e.entry_type)}</span>${e.project ? `<div class="small muted" title="Project">${esc(e.project)}</div>` : ""}</td>` },
     { key: "who", label: "Agency / school", cell: (e) => `<td class="lb-who">${esc(e.agency)}${e.school ? `<div class="small muted">${esc(e.school)}</div>` : ""}</td>` },
     { key: "supplier", label: "Supplier", cell: (e) => `<td class="lb-who">${esc(e.supplier)}</td>` },
     { key: "city", label: "City / contact", cell: (e) => `<td>${esc(e.city)}${e.contact_number ? `<div class="small muted nowrap">${esc(e.contact_number)}</div>` : ""}</td>` },
@@ -2800,7 +2833,7 @@ function lbColumns(admin) {
     { key: "qty", label: "Quantity", num: true, cell: (e) => `<td class="num">${e.quantity != null ? `<span class="nowrap">${esc(moneyInputValue(e.quantity))}${e.unit ? ` ${esc(e.unit)}` : ""}</span>` : esc(e.unit || "")}${e.unit_price != null ? `<div class="small faint nowrap">@ ${esc(money(e.unit_price))}</div>` : ""}</td>` },
     { key: "income", label: "Income", num: true, cell: (e) => { const inc = costingIncome(e.costing); return `<td class="num">${inc != null ? `<span class="nowrap">${esc(money(inc))}</span><div class="small faint nowrap">${esc(pctOf(inc, e.costing.net))} of net</div><div class="small faint" title="Income + royalty + interest">With royalty + interest ${esc(money(costingPlus(e.costing)))} (${esc(pctOf(costingPlus(e.costing), e.costing.net))})</div>` : ""}${e.costing?.capital != null ? `<div class="small faint nowrap">Capital ${esc(money(e.costing.capital))}</div>` : ""}</td>`; } },
     { key: "amount", label: "Amount", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount))}</span>${e.bid_price != null ? `<div class="small faint nowrap">Bid ${esc(money(e.bid_price))}</div>` : ""}${e.abc ? `<div class="small faint nowrap">ABC ${esc(money(e.abc))}</div>` : ""}</td>` },
-    { key: "paid", label: "Paid", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount_paid))}</span>${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax</div>` : ""}</td>` },
+    { key: "paid", label: "Paid", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount_paid))}</span>${paymentsOf(e).length ? `<div class="small faint">${paymentsOf(e).length} payment${paymentsOf(e).length === 1 ? "" : "s"}</div>` : ""}${e.amount_withheld ? `<div class="small faint">+ ${esc(money(e.amount_withheld))} tax</div>` : ""}</td>` },
     { key: "balance", label: "Balance", num: true, cell: (e, bal) => `<td class="num nowrap">${bal > 0 ? `<b>${esc(money(bal))}</b>` : ""}</td>` },
     { key: "due", label: "Due / bid dates", cell: (e) => `<td class="lb-due">${dueHtml(e)}${bidDatesHtml(e)}</td>` },
     { key: "status", label: "Status", always: true, cell: (e) => `<td><select class="badge status-pill lbs-${slug(e.status)}" data-lb-status="${e.id}" aria-label="Status" title="Click to change the status">${(LB_STATUSES.includes(e.status) ? LB_STATUSES : [e.status, ...LB_STATUSES]).map((st) => `<option ${st === e.status ? "selected" : ""}>${esc(st)}</option>`).join("")}</select></td>` },
@@ -2880,6 +2913,8 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
       <div class="form-grid">
         <label class="field">Date<input type="date" class="input" name="entry_date" value="${v("entry_date")}" required></label>
         <label class="field">Type<select class="select" name="entry_type">${LB_TYPES.map((t) => `<option ${t === e.entry_type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="field span2"><span>Project <span class="opt">(optional)</span></span><input class="input" name="project" list="dl-project" value="${esc(e.project ?? state.lbFilters.project ?? "")}" maxlength="200" placeholder="e.g. LGU Malolos Christmas Pack. Groups entries so you can see the project's totals"></label>
+        <datalist id="dl-project">${lbProjects().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
         <label class="field"><span>Agency / customer <span class="opt">(optional)</span></span><input class="input" name="agency" list="dl-agency" value="${v("agency")}" maxlength="200" placeholder="e.g. DepEd Division Office"></label>
         <label class="field"><span>School <span class="opt">(optional)</span></span><input class="input" name="school" list="dl-school" value="${v("school")}" maxlength="200"></label>
         <label class="field"><span>Supplier <span class="opt">(optional)</span></span><input class="input" name="supplier" list="dl-supplier" value="${v("supplier")}" maxlength="200" placeholder="Who you bought from"></label>
@@ -2895,6 +2930,11 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
         <datalist id="dl-unit">${[...new Set(["unit", "pcs", "set", "lot", "box", "pack", "ream", "roll", "pair", "kg", "meter", "liter", "gallon", "bottle", "can", "bag", "dozen", ...state.logbook.map((x) => x.unit).filter(Boolean)])].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>
         <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount)}" placeholder="Total of this entry"></label>
         <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount_paid)}" placeholder="For invoices, POs and bills"></label>
+        <details class="span2 payments-box" ${paymentsOf(e).length ? "open" : ""}>
+          <summary><b>Payments</b> <span class="opt">(optional)</span> <span class="small muted">initial, final, cheques. They add up to "Amount paid so far"</span></summary>
+          <div id="pay-rows" class="stack"></div>
+          <button type="button" class="btn sm" id="pay-add" style="margin-top:8px">${icon("plus")} Add a payment</button>
+        </details>
         <label class="field"><span>Tax withheld by buyer (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_withheld" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount_withheld)}" placeholder="e.g. 5% VAT + 1% EWT kept by the agency"></label>
         <label class="field"><span>Due date <span class="opt">(optional)</span></span><input type="date" class="input" name="due_date" value="${v("due_date")}"></label>
         <div class="span2 bid-fields" ${BID_TYPES.includes(e.entry_type) ? "" : "hidden"}>
@@ -2942,6 +2982,32 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   };
   showSum();
   form.addEventListener("input", (ev) => { if (ev.target.name?.startsWith("c_")) showSum(); });
+  // Payments: each row is one payment; together they make "Amount paid so far".
+  const PAY_METHODS = ["Cash", "Cheque", "Bank transfer", "GCash", "Other"];
+  const payRow = (p = {}) => `<div class="pay-row">
+      <label class="field"><span>Date</span><input type="date" class="input" data-pay="date" value="${esc(p.date || "")}"></label>
+      <label class="field"><span>Amount (${esc(CURRENCY)})</span><input class="input" data-pay="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(p.amount)}"></label>
+      <label class="field"><span>How</span><select class="select" data-pay="method"><option value=""></option>${PAY_METHODS.map((x) => `<option ${x === p.method ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <label class="field grow"><span>Details</span><input class="input" data-pay="details" maxlength="200" value="${esc(p.details || "")}" placeholder="e.g. Initial, Final, cheque no., DP for PVC"></label>
+      <button type="button" class="icon-btn" data-pay-del title="Remove this payment" aria-label="Remove this payment">${icon("x")}</button>
+    </div>`;
+  const payBox = $("#pay-rows", m.el);
+  payBox.innerHTML = paymentsOf(e).map(payRow).join("");
+  const readPays = () => [...payBox.querySelectorAll(".pay-row")].map((r) => {
+    const g = (k) => r.querySelector(`[data-pay="${k}"]`).value.trim();
+    const amt = g("amount").replace(/,/g, "");
+    return { date: g("date") || null, amount: amt === "" ? null : +amt, method: g("method"), details: g("details") };
+  }).filter((p) => p.amount != null || p.details || p.date);
+  const syncPaid = () => {
+    const pays = readPays().filter((p) => Number.isFinite(p.amount));
+    form.amount_paid.readOnly = pays.length > 0;
+    form.amount_paid.title = pays.length ? "This is the total of the payments below" : "";
+    if (pays.length) form.amount_paid.value = moneyInputValue(Math.round(pays.reduce((t, p) => t + p.amount, 0) * 100) / 100);
+  };
+  syncPaid();
+  $("#pay-add", m.el).addEventListener("click", () => { payBox.insertAdjacentHTML("beforeend", payRow({ date: localDay(new Date().toISOString()) })); payBox.lastElementChild.querySelector('[data-pay="amount"]').focus(); });
+  payBox.addEventListener("click", (ev) => { const d = ev.target.closest("[data-pay-del]"); if (d) { d.closest(".pay-row").remove(); syncPaid(); } });
+  payBox.addEventListener("input", syncPaid);
   $("#c-fill", m.el).addEventListener("click", () => {
     const amt = num(form.amount), q = num(form.quantity), cu = cval("canvas_unit"), months = cval("months") ?? 3;
     if (amt == null) return toast("Fill in the Amount first", "error");
@@ -2980,6 +3046,11 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
     }
     rec.philgeps_ref = String(fd.get("philgeps_ref") || "").trim();
     rec.item_no = String(fd.get("item_no") || "").trim();
+    rec.project = String(fd.get("project") || "").trim();
+    const pays = readPays();
+    if (pays.some((p) => p.amount == null || !(Number.isFinite(p.amount) && p.amount >= 0))) return toast("Each payment needs an amount, like 500,000", "error");
+    rec.payments = pays.length ? pays : null;
+    if (pays.length) rec.amount_paid = Math.round(pays.reduce((t, p) => t + p.amount, 0) * 100) / 100;
     const costing = {};
     for (const k of [...COSTING_FIELDS.map(([k]) => k), "months"]) {
       const raw = String(fd.get(`c_${k}`) || "").replace(/,/g, "").trim();
@@ -3018,7 +3089,10 @@ async function onLogbookAction(ev) {
   if (b.dataset.lb === "paid") {
     const ok = await confirmDialog({ title: "Mark as fully paid?", body: `${esc(entry.entry_type)} · ${esc(entry.agency || entry.school || entry.supplier || "")} · ${esc(money(balanceOf(entry)))} balance. The amount paid becomes ${esc(money((+entry.amount || 0) - (+entry.amount_withheld || 0)))}${entry.amount_withheld ? ` (after ${esc(money(entry.amount_withheld))} tax withheld)` : ""} and the status becomes Paid.`, confirmText: "Mark paid" });
     if (!ok) return;
-    const { error } = await sb.from("logbook_entries").update({ amount_paid: Math.max(0, (+entry.amount || 0) - (+entry.amount_withheld || 0)), status: "Paid" }).eq("id", entry.id);
+    const full = Math.max(0, (+entry.amount || 0) - (+entry.amount_withheld || 0));
+    const patch = { amount_paid: full, status: "Paid" };
+    if (paymentsOf(entry).length && full > (+entry.amount_paid || 0)) patch.payments = [...paymentsOf(entry), { date: localDay(new Date().toISOString()), amount: Math.round((full - (+entry.amount_paid || 0)) * 100) / 100, method: "", details: "Marked fully paid" }];
+    const { error } = await sb.from("logbook_entries").update(patch).eq("id", entry.id);
     if (error) return toast(error.message, "error");
     toast("Marked as paid", "success");
     await loadData(); return refreshView();
@@ -3036,8 +3110,8 @@ async function onLogbookAction(ev) {
 }
 
 function logbookCsv(list) {
-  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income", "Income + royalty + interest"],
-    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? "", costingPlus(e.costing) ?? ""])];
+  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", "Project", "Payments", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income", "Income + royalty + interest"],
+    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, e.project || "", paymentsOf(e).map((p) => [p.date, p.method, p.details, money(p.amount)].filter(Boolean).join(" ")).join("; "), ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? "", costingPlus(e.costing) ?? ""])];
 }
 
 function exportLogbookCsv() {
@@ -3078,17 +3152,19 @@ const IMPORT_FIELDS = [
   ["entry_type", "Type", ["type", "entry type", "transaction type", "category of entry"]],
   ["agency", "Agency / customer", ["agency", "customer", "client", "procuring entity", "buyer", "office", "client agency", "sold to"]],
   ["school", "School", ["school", "school name", "beneficiary school"]],
-  ["supplier", "Supplier", ["supplier", "vendor", "seller", "bought from", "supplier name"]],
+  ["supplier", "Supplier", ["supplier", "vendor", "seller", "bought from", "supplier name", "company", "company name", "brand"]],
   ["city", "City", ["city", "municipality", "location", "area", "area of delivery", "address", "province"]],
   ["contact_number", "Contact number", ["contact", "contact number", "contact no", "phone", "mobile", "tel", "telephone"]],
   ["reference_no", "Reference / PO / OR no.", ["reference", "ref", "ref no", "po", "po no", "po number", "or", "or no", "invoice", "invoice no", "si no", "dr no", "solicitation number"]],
   ["philgeps_ref", "PhilGEPS ref", ["philgeps", "philgeps ref", "philgeps reference", "reference number", "bid reference", "ref number"]],
-  ["description", "Description", ["description", "item", "items", "particulars", "title", "project", "project name", "details", "item description"]],
+  ["description", "Description", ["description", "item", "items", "product", "products", "particulars", "title", "project", "project name", "details", "item description"]],
   ["item_no", "Item no.", ["item no", "item number", "item no.", "line no"]],
   ["quantity", "Quantity", ["quantity", "qty", "qty.", "no of units", "number of units", "quantity ordered", "quantity delivered"]],
   ["unit_price", "Unit price", ["unit price", "unit cost", "price per unit", "price unit", "unit amount"]],
   ["unit", "Unit", ["unit", "units", "uom", "unit of measure", "unit of measurement", "unit of issue"]],
   ["amount", "Amount", ["amount", "total", "total amount", "net amount", "price", "cost", "grand total", "amount php"]],
+  ["pay1", "First payment (initial)", ["initial", "initial payment", "downpayment", "down payment", "dp", "1st payment", "first payment"]],
+  ["pay2", "Second payment (final)", ["final", "final payment", "2nd payment", "second payment", "balance payment", "full payment"]],
   ["amount_paid", "Paid", ["paid", "amount paid", "payment", "collected"]],
   ["amount_withheld", "Tax withheld", ["withheld", "tax withheld", "ewt", "withholding", "withholding tax", "vat withheld"]],
   ["due_date", "Due date", ["due", "due date", "payment due", "terms date"]],
@@ -3101,7 +3177,7 @@ const IMPORT_FIELDS = [
   ["status", "Status", ["status", "remarks status", "bid status"]],
   ["notes", "Notes", ["notes", "remarks", "comment", "comments", "note", "memo"]],
 ];
-const NUM_FIELDS = ["quantity", "unit_price", "amount", "amount_paid", "amount_withheld", "abc", "bid_price", "bid_security"];
+const NUM_FIELDS = ["pay1", "pay2", "quantity", "unit_price", "amount", "amount_paid", "amount_withheld", "abc", "bid_price", "bid_security"];
 const DATE_FIELDS = ["entry_date", "due_date"];
 const DATETIME_FIELDS = ["deadline_at", "opening_at", "prebid_at"];
 const normHead = (h) => String(h ?? "").toLowerCase().replace(/[₱().:#/_\-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -3291,15 +3367,34 @@ async function showSheetImport(m, file) {
     // A sheet named "Collections", "Bids", "POs"... sets the default type.
     const sn = st.sheet.toLowerCase();
     const fromName = LB_TYPES.find((t) => sn.includes(t.toLowerCase())) || (/\bpo'?s?\b/.test(sn) ? "Purchase Order" : /\b(dr|deliver)/.test(sn) ? "Delivery" : /expens|receipt/.test(sn) ? "Expense" : /rfq/.test(sn) ? "Quotation" : null);
-    st.type = fromName || st.baseType;
+    const fn = file.name.toLowerCase();
+    st.type = fromName || (/expens/.test(fn) ? "Expense" : null) || st.baseType;
     st.headers = (all[best] || []).map((h, i) => String(h || "").trim() || `Column ${i + 1}`);
-    st.rows = all.slice(best + 1).filter((r) => r.some((c) => String(c).trim() !== "") && !r.some((c) => /^\s*(sub-?\s?total|grand\s+total|total)\s*:?\s*$/i.test(String(c))));
+    // A second table further down (its own header row) is not part of this list.
+    const headScore = (r) => r.filter((c) => { const h = normHead(c); return h && IMPORT_FIELDS.some(([, , syn]) => syn.includes(h)); }).length;
+    let end = all.length;
+    for (let i = best + 1; i < all.length; i++) if (headScore(all[i]) >= 2) { end = i; break; }
+    // A title line above the header (e.g. "LGU MALOLOS CHRISTMAS PACK PROJECT") becomes the project name.
+    if (st.project == null) {
+      const title = all.slice(0, best).map((r) => r.filter((c) => String(c).trim() !== "")).find((r) => r.length === 1 && typeof r[0] === "string");
+      st.project = title ? title[0].trim().replace(/\s+/g, " ").replace(/\b\w+/g, (w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())) : "";
+    }
+    st.rows = all.slice(best + 1, end).filter((r) => r.some((c) => String(c).trim() !== "") && !r.some((c) => /^\s*(sub-?\s?total|grand\s+total|total)\s*:?\s*$/i.test(String(c))));
     st.map = {};
     const used = new Set();
     for (const [key, , syn] of IMPORT_FIELDS) {
       let idx = st.headers.findIndex((h, i) => !used.has(i) && syn.includes(normHead(h)));
       if (idx < 0) idx = st.headers.findIndex((h, i) => !used.has(i) && syn.some((s) => s.length > 3 && normHead(h).includes(s)));
       if (idx >= 0) { st.map[key] = idx; used.add(idx); }
+    }
+    // A column without a header that holds statuses (PAID, Open…) is the status.
+    if (st.map.status == null) {
+      const idx = st.headers.findIndex((h, i) => {
+        if (used.has(i)) return false;
+        const vals = st.rows.map((r) => String(r[i]).trim()).filter(Boolean);
+        return vals.length && vals.filter((v) => matchOption(v, LB_STATUSES)).length >= vals.length * 0.6;
+      });
+      if (idx >= 0) st.map.status = idx;
     }
   };
 
@@ -3315,10 +3410,26 @@ async function showSheetImport(m, file) {
     for (const k of DATETIME_FIELDS) { const d = parseDateAny(get(k)); rec[k] = d ? d.toISOString() : null; }
     rec.entry_date = rec.entry_date || localDay(new Date().toISOString());
     if (rec.amount == null && rec.quantity != null && rec.unit_price != null) rec.amount = Math.round(rec.quantity * rec.unit_price * 100) / 100;
+    // On a sheet where finished rows say PAID, a row without PAID hasn't paid its final amount yet.
+    if (st.map.status != null && !String(get("status") ?? "").trim() && rec.pay2 != null && st.rows.some((x) => matchOption(x[st.map.status], LB_STATUSES) === "Paid")) {
+      rec.notes = [rec.notes, `Final payment of ${money(rec.pay2)} still to pay`].filter(Boolean).join(" · ");
+      rec.pay2 = null;
+    }
+    const pays = [["pay1", "Initial"], ["pay2", "Final"]].filter(([k]) => rec[k] != null).map(([k, d]) => ({ date: null, amount: rec[k], method: "", details: d }));
+    delete rec.pay1; delete rec.pay2;
+    rec.payments = pays.length ? pays : null;
+    if (pays.length && rec.amount_paid == null) {
+      rec.amount_paid = Math.round(pays.reduce((t, p) => t + p.amount, 0) * 100) / 100;
+      // Half-centavo splits (e.g. 1,173,236.475 twice) round up by a centavo; match the total.
+      const diff = Math.round((rec.amount_paid - (rec.amount ?? rec.amount_paid)) * 100) / 100;
+      if (diff && Math.abs(diff) <= 0.05) { pays[pays.length - 1].amount = Math.round((pays[pays.length - 1].amount - diff) * 100) / 100; rec.amount_paid = rec.amount; }
+    }
+    rec.project = (st.project || "").trim();
     return rec;
   };
 
-  const isUseful = (r) => r.agency || r.supplier || r.school || r.description || r.amount != null || r.reference_no || r.philgeps_ref;
+  // Rows with only numbers are totals; skip them.
+  const isUseful = (r) => !!(r.agency || r.supplier || r.school || r.description || r.reference_no || r.philgeps_ref);
 
   const render = () => {
     const allMode = st.sheet === ALL;
@@ -3331,6 +3442,7 @@ async function showSheetImport(m, file) {
         <div><b>${esc(file.name)}</b> <span class="muted small">· ${allMode ? `${wb.SheetNames.length} tabs` : `${st.rows.length} rows found`}</span></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           ${multi ? `<label class="field">Sheet (tab)<select class="select" id="imp-sheet"><option value="${ALL}" ${allMode ? "selected" : ""}>All tabs (${wb.SheetNames.length})</option>${wb.SheetNames.map((n) => `<option value="${esc(n)}" ${n === st.sheet ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
+          <label class="field"><span>Project for these rows <span class="opt">(optional)</span></span><input class="input" id="imp-project" list="dl-imp-project" value="${esc(st.project || "")}" maxlength="200"><datalist id="dl-imp-project">${lbProjects().map((n) => `<option value="${esc(n)}">`).join("")}</datalist></label>
           <label class="field">Type for rows without one<select class="select" id="imp-type">${LB_TYPES.map((t) => `<option ${t === st.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         </div>
       </div>
@@ -3339,14 +3451,15 @@ async function showSheetImport(m, file) {
         ${tabs.map((t) => `<tr><td><b>${esc(t.name)}</b></td><td><span class="badge lb-${slug(t.type)}">${esc(t.type)}</span></td><td class="num">${t.records.length}</td><td class="small muted">${t.records.length ? `${t.matched} columns matched` : "Skipped: nothing to import"}</td></tr>`).join("")}
       </tbody></table></div>` : ""}
       <div class="section-mini">Preview (first 5 of ${useful.length} entries to add)</div>
-      <div class="table-wrap"><table class="data logbook"><thead><tr><th>Date</th><th>Type</th><th>Agency</th><th>Supplier</th><th>Reference</th><th>Description</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
-        ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td class="nowrap"><span class="badge lbs-${slug(r.status)}">${esc(r.status)}</span></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
+      <div class="table-wrap"><table class="data logbook"><thead><tr><th>Date</th><th>Type</th><th>Agency</th><th>Supplier</th><th>Reference</th><th>Description</th><th class="num">Amount</th><th class="num">Paid</th><th>Status</th></tr></thead><tbody>
+        ${useful.slice(0, 5).map((r) => `<tr><td class="nowrap">${esc(fmtDay(r.entry_date))}</td><td><span class="badge lb-${slug(r.entry_type)}">${esc(r.entry_type)}</span></td><td>${esc(r.agency || r.school)}</td><td>${esc(r.supplier)}</td><td>${esc(r.reference_no || r.philgeps_ref)}</td><td class="small">${esc(r.description)}</td><td class="num nowrap">${esc(money(r.amount))}</td><td class="num nowrap">${esc(money(r.amount_paid))}</td><td class="nowrap"><span class="badge lbs-${slug(r.status)}">${esc(r.status)}</span></td></tr>`).join("") || `<tr><td colspan="9" class="muted">No rows to import yet. Check the column matches above.</td></tr>`}
       </tbody></table></div>
       ${allMode ? `<p class="small muted" style="margin:12px 0 0">Columns are matched automatically on every tab, and a tab named "Collections", "Procurement", "Bids"… sets the type of its rows. To check or change the column matches of one tab, pick that tab in <b>Sheet (tab)</b>.</p>` : `<div class="section-mini">Match your columns to the logbook</div>
       <div class="imp-map">${IMPORT_FIELDS.map(([k, label]) => `<label class="field"><span>${esc(label)}</span><select class="select" data-map="${k}">${colOpts(k)}</select></label>`).join("")}</div>`}`;
     foot.innerHTML = `<button class="btn" data-close>Cancel</button><button class="btn primary" id="imp-go" ${useful.length ? "" : "disabled"}>${icon("plus")} Add ${useful.length} entr${useful.length === 1 ? "y" : "ies"}</button>`;
     $("#imp-sheet", m.el)?.addEventListener("change", (e) => { st.sheet = e.target.value; loadSheet(); render(); });
     $("#imp-type", m.el).addEventListener("change", (e) => { st.type = st.baseType = e.target.value; render(); });
+    $("#imp-project", m.el).addEventListener("change", (e) => { st.project = e.target.value; st.records = st.records.map((r) => ({ ...r, project: st.project.trim() })); });
     body.querySelectorAll("[data-map]").forEach((s) => s.addEventListener("change", () => { const v = s.value; if (v === "") delete st.map[s.dataset.map]; else st.map[s.dataset.map] = +v; render(); }));
     $("#imp-go", m.el).addEventListener("click", doImport);
   };
@@ -3364,7 +3477,7 @@ async function showSheetImport(m, file) {
     if (added) {
       m.close();
       toast(`Added ${added} logbook entr${added === 1 ? "y" : "ies"} from ${file.name}${st.sheet === ALL ? ` (${wb.SheetNames.length} tabs)` : ""}`, "success");
-      Object.assign(state.lbFilters, { month: "", view: "" });
+      Object.assign(state.lbFilters, { month: "", view: "", project: (st.project || "").trim() });
       await loadData(); refreshView();
     }
   };
@@ -3645,7 +3758,7 @@ const BOT_KEYS = {
   upload: "upload send add submit put attach", version: "rename name change wrong long tidy replace fix update correct new version",
   status: "status mean approved submitted reviewed needs changes", arrange: "sort order drag move reorder arrange",
   subfolders: "subfolder inside folder province school new folder extra add folder", find: "find search look locate where",
-  review: "check approve review download delete remove open preview trash restore many several tick select bulk", logbook: "record add entry logbook new edit columns column hide show status duplicate tick several quantity qty unit price item costing canvas capital royalty resibo sop income interest net tax",
+  review: "check approve review download delete remove open preview trash restore many several tick select bulk", logbook: "record add entry logbook new edit columns column hide show status duplicate tick several quantity qty unit price item costing canvas capital royalty resibo sop income interest net tax project team expenses payment payments initial final cheque check cash",
   import: "import excel xlsx csv tab tabs sheet read automatic fill drop", bids: "bid philgeps notice deadline closing opening",
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
