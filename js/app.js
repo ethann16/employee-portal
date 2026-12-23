@@ -3471,6 +3471,14 @@ function openImportDialog() {
     try {
       if (ext === "pdf") { const text = await pdfText(file); m.close(); return openBidFromText(text, file.name); }
       if (!["xlsx", "xls", "xlsm", "csv"].includes(ext)) throw new Error("Choose an Excel, CSV or PDF file.");
+      // A project expense sheet (Company, Product, Initial, Final…) opens the Expense form, filled in.
+      const exp = await parseExpenseSheet(file).catch(() => null);
+      if (exp && exp.rows.length && (exp.rows.some((x) => x.initial != null || x.final != null) || exp.cheques.length || exp.sop.amount != null)) {
+        m.close();
+        const { project, ...sheet } = exp;
+        openLogbookForm(null, null, { entry_date: localDay(new Date().toISOString()), entry_type: "Expense", status: "Open", project, expense_sheet: sheet });
+        return toast(`Read ${exp.rows.length} row${exp.rows.length === 1 ? "" : "s"}${exp.cheques.length ? ` and ${exp.cheques.length} cheque${exp.cheques.length === 1 ? "" : "s"}` : ""} from ${file.name}. Check them, then press Add entry.`, "success");
+      }
       await showSheetImport(m, file);
     } catch (e) {
       toast(e.message || String(e), "error");
