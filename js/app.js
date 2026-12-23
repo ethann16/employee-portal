@@ -2937,7 +2937,7 @@ function lbColumns(admin) {
     { key: "supplier", label: "Supplier", cell: (e) => `<td class="lb-who">${esc(e.supplier)}</td>` },
     { key: "city", label: "City / contact", cell: (e) => `<td>${esc(e.city)}${e.contact_number ? `<div class="small muted nowrap">${esc(e.contact_number)}</div>` : ""}</td>` },
     { key: "ref", label: "Reference", cell: (e) => `<td>${esc(e.reference_no)}${e.item_no ? `<div class="small faint">Item ${esc(e.item_no)}</div>` : ""}${e.philgeps_ref ? `<div class="small faint">PhilGEPS ${esc(e.philgeps_ref)}</div>` : ""}</td>` },
-    { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${hasExpSheet(e) ? (() => { const t = expTotals(e.expense_sheet); return `<div class="faint">Total ${esc(money(t.total))} · SOP ${esc(money(t.sop))} · Other expenses ${esc(money(t.other))}</div><div class="faint">Total budget out ${esc(money(t.budgetOut))}${t.balance ? ` · Balance ${esc(money(t.balance))}` : ""}</div>`; })() : ""}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
+    { key: "desc", label: "Description", always: true, cell: (e) => `<td class="small lb-desc">${esc(e.description)}${itemsOf(e).length ? `<div class="faint">${itemsOf(e).length} item${itemsOf(e).length === 1 ? "" : "s"}: ${esc(itemsOf(e).slice(0, 3).map((x) => [x.quantity != null ? moneyInputValue(x.quantity) : "", x.unit, x.description].filter(Boolean).join(" ")).join(", "))}${itemsOf(e).length > 3 ? "…" : ""}</div>` : ""}${hasExpSheet(e) ? (() => { const t = expTotals(e.expense_sheet); return `<div class="faint">Total ${esc(money(t.total))} · SOP ${esc(money(t.sop))} · Other expenses ${esc(money(t.other))}</div><div class="faint">Total budget out ${esc(money(t.budgetOut))}${t.balance ? ` · Balance ${esc(money(t.balance))}` : ""}</div>`; })() : ""}${e.notes ? `<div class="faint lb-notes" title="${esc(e.notes)}">${esc(e.notes)}</div>` : ""}</td>` },
     { key: "qty", label: "Quantity", num: true, cell: (e) => `<td class="num">${e.quantity != null ? `<span class="nowrap">${esc(moneyInputValue(e.quantity))}${e.unit ? ` ${esc(e.unit)}` : ""}</span>` : esc(e.unit || "")}${e.unit_price != null ? `<div class="small faint nowrap">@ ${esc(money(e.unit_price))}</div>` : ""}</td>` },
     { key: "income", label: "Income", num: true, cell: (e) => { const inc = costingIncome(e.costing); return `<td class="num">${inc != null ? `<span class="nowrap">${esc(money(inc))}</span><div class="small faint nowrap">${esc(pctOf(inc, e.costing.net))} of net</div><div class="small faint" title="Income + royalty + interest">With royalty + interest ${esc(money(costingPlus(e.costing)))} (${esc(pctOf(costingPlus(e.costing), e.costing.net))})</div>` : ""}${e.costing?.capital != null ? `<div class="small faint nowrap">Capital ${esc(money(e.costing.capital))}</div>` : ""}</td>`; } },
     { key: "amount", label: "Amount", num: true, cell: (e) => `<td class="num"><span class="nowrap">${esc(money(e.amount))}</span>${e.bid_price != null ? `<div class="small faint nowrap">Bid ${esc(money(e.bid_price))}</div>` : ""}${e.abc ? `<div class="small faint nowrap">ABC ${esc(money(e.abc))}</div>` : ""}</td>` },
@@ -3268,6 +3268,92 @@ async function downloadExpenseSheetXlsx(e) {
   XLSX.writeFile(wb, `${(e.project || "expense-sheet").replace(/[\\/:*?"<>|]+/g, "-")}-${localDay(new Date().toISOString())}.xlsx`);
 }
 
+// ---------------------------------------------------------------------
+// Items list on an entry (Collections, Quotations, POs, Deliveries, Invoices): several items, each with item no.,
+// description, quantity, unit, unit price and amount. The total fills Amount.
+// ---------------------------------------------------------------------
+const ITEM_TYPES = ["Collection", "Quotation", "Purchase Order", "Delivery", "Invoice"];
+const itemsOf = (e) => (Array.isArray(e?.items) ? e.items.filter((x) => x && (x.description || x.amount != null || x.quantity != null)) : []);
+const itemsSum = (items) => r2(items.reduce((t, x) => t + (+x.amount || 0), 0));
+const money2 = (n) => (n == null || n === "" ? "" : (+n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const itemsTotalOf = (e) => (e?.items_total != null ? +e.items_total : itemsSum(itemsOf(e)));
+function itemsHtml(e) {
+  const mi = (k, v, ph = "") => `<input class="input" data-it="${k}" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(v)}" placeholder="${ph}">`;
+  const row = (x = {}) => `<tr class="it-row">
+    <td data-label="Item no."><input class="input" data-it="item_no" maxlength="40" value="${esc(x.item_no || "")}"></td>
+    <td data-label="Description"><input class="input" data-it="description" maxlength="300" value="${esc(x.description || "")}"></td>
+    <td data-label="Quantity">${mi("quantity", x.quantity)}</td>
+    <td data-label="Unit"><input class="input" data-it="unit" maxlength="40" list="dl-unit" value="${esc(x.unit || "")}"></td>
+    <td data-label="Unit price">${mi("unit_price", x.unit_price)}</td>
+    <td data-label="Amount"><input class="input" data-it="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${money2(x.amount)}"></td>
+    <td data-label="" class="exp-del"><button type="button" class="icon-btn" data-it-del title="Remove this item" aria-label="Remove this item">${icon("x")}</button></td></tr>`;
+  const items = itemsOf(e);
+  return `<div class="section-mini">Items</div>
+    <div class="small muted">One row per item. Amount fills in from quantity × unit price. The total becomes the entry's Amount. Arrow keys and Enter move between boxes.</div>
+    <div class="exp-table-wrap"><table class="exp-table" id="it-table">
+      <thead><tr><th>Item no.</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price</th><th>Amount</th><th></th></tr></thead>
+      <tbody>${(items.length ? items : [{}, {}]).map(row).join("")}</tbody>
+      <tfoot><tr><td colspan="5" data-label=""><b>Total</b></td><td data-label="Total"><span class="ov-wrap"><input class="input ov-input" id="it-total" type="text" inputmode="decimal" autocomplete="off" data-money data-typed="${e?.items_total != null ? "1" : ""}" value="${money2(e?.items_total)}" aria-label="Items total"><button type="button" class="link-btn ov-reset" id="it-total-reset" title="Go back to the worked-out number" hidden>Auto</button></span></td><td data-label=""></td></tr></tfoot>
+    </table></div>
+    <button type="button" class="btn sm" id="it-add" style="margin-top:8px">${icon("plus")} Add an item</button>`;
+}
+function bindItems(root, form) {
+  const num = (el) => { const t = (el?.value || "").replace(/,/g, "").trim(); return t === "" ? null : +t; };
+  const tbody = $("#it-table tbody", root), totalEl = $("#it-total", root);
+  const blank = () => { const d = document.createElement("tbody"); d.innerHTML = itemsHtml({ items: [{}] }).match(/<tr class="it-row">[\s\S]*?<\/tr>/)[0]; return d.firstElementChild; };
+  const read = () => [...tbody.querySelectorAll(".it-row")].map((tr) => {
+    const g = (k) => tr.querySelector(`[data-it="${k}"]`);
+    return { item_no: g("item_no").value.trim(), description: g("description").value.trim(), quantity: num(g("quantity")), unit: g("unit").value.trim(), unit_price: num(g("unit_price")), amount: num(g("amount")) };
+  }).filter((x) => x.item_no || x.description || x.quantity != null || x.unit_price != null || x.amount != null);
+  const typedTotal = () => (totalEl.dataset.typed === "1" ? num(totalEl) : null);
+  const show = () => {
+    const items = read(), typed = totalEl.dataset.typed === "1";
+    totalEl.classList.toggle("typed", typed);
+    $("#it-total-reset", root).hidden = !typed;
+    const total = typed ? num(totalEl) : itemsSum(items);
+    if (!typed && document.activeElement !== totalEl) totalEl.value = items.length ? money2(total) : "";
+    // The items total is the entry's Amount.
+    const on = form.classList.contains("has-items") && items.length > 0;
+    form.amount.readOnly = on;
+    form.amount.title = on ? "This is the total of the items" : "";
+    if (on) form.amount.value = money2(total);
+  };
+  root.addEventListener("input", (ev) => {
+    const tr = ev.target.closest(".it-row"), k = ev.target.dataset.it;
+    if (tr && (k === "quantity" || k === "unit_price")) {
+      const a = tr.querySelector('[data-it="amount"]'), q = num(tr.querySelector('[data-it="quantity"]')), p = num(tr.querySelector('[data-it="unit_price"]'));
+      if (!a.value || a.dataset.auto === "1") { a.value = q != null && p != null ? money2(r2(q * p)) : ""; a.dataset.auto = "1"; }
+    }
+    if (tr && k === "amount") ev.target.dataset.auto = "";
+    if (ev.target === totalEl) totalEl.dataset.typed = totalEl.value.trim() ? "1" : "";
+    show();
+  });
+  root.addEventListener("click", (ev) => {
+    const d = ev.target.closest("[data-it-del]");
+    if (d) { d.closest("tr").remove(); show(); }
+    if (ev.target.closest("#it-total-reset")) { totalEl.dataset.typed = ""; show(); }
+  });
+  $("#it-add", root).addEventListener("click", () => { tbody.appendChild(blank()); tbody.lastElementChild.querySelector("input").focus(); });
+  // Like Excel: ↑ ↓ Enter between rows, ← → between boxes at the edge of the text.
+  root.addEventListener("keydown", (ev) => {
+    const el = ev.target, td = el.closest("#it-table tbody td");
+    if (!td || el.tagName !== "INPUT" || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const tr = td.parentElement, col = [...tr.children].indexOf(td);
+    let target = null;
+    if (ev.key === "ArrowDown" || ev.key === "Enter") {
+      if (!tr.nextElementSibling && ev.key === "Enter") { tbody.appendChild(blank()); target = tbody.lastElementChild.children[col]?.querySelector("input"); }
+      else target = tr.nextElementSibling?.children[col]?.querySelector("input");
+    } else if (ev.key === "ArrowUp") target = tr.previousElementSibling?.children[col]?.querySelector("input");
+    else if (ev.key === "ArrowRight" && !ev.shiftKey && el.selectionStart === el.value.length && el.selectionEnd === el.value.length) target = td.nextElementSibling?.querySelector("input");
+    else if (ev.key === "ArrowLeft" && !ev.shiftKey && el.selectionStart === 0 && el.selectionEnd === 0) target = td.previousElementSibling?.querySelector("input");
+    else return;
+    ev.preventDefault();
+    if (target) target.focus();
+  });
+  show();
+  return { read, typedTotal, show };
+}
+
 // Read-only view of a whole logbook entry (no editing), like a preview.
 function openLogbookView(e) {
   const row = (label, val) => (val == null || val === "" ? "" : `<div class="lv-row"><div class="lv-label">${label}</div><div class="lv-val">${val}</div></div>`);
@@ -3304,6 +3390,7 @@ function openLogbookView(e) {
         </div>
         ${(sheet.cheques || []).length ? `<div class="section-mini">Issued cheques / payments</div>${tbl(["Date", "Issued cheque / payment", "Details"], sheet.cheques.map((x) => `<tr><td class="nowrap">${x.date ? esc(fmtDay(x.date)) : ""}</td><td class="num">${mn(x.amount)}</td><td>${esc(x.details)}</td></tr>`).join(""), `<tfoot><tr><td><b>Other expenses</b></td><td class="num"><b>${mn(t.other)}</b></td><td></td></tr></tfoot>`)}` : ""}
         <div class="exp-out">Total budget out: <b>${mn(t.budgetOut)}</b></div>` : ""}
+      ${itemsOf(e).length ? `<div class="section-mini">Items</div>${tbl(["Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount"], itemsOf(e).map((x) => `<tr><td>${esc(x.item_no || "")}</td><td>${esc(x.description || "")}</td><td class="num">${esc(moneyInputValue(x.quantity))}</td><td>${esc(x.unit || "")}</td><td class="num">${mn(x.unit_price)}</td><td class="num">${mn(x.amount)}</td></tr>`).join(""), `<tfoot><tr><td colspan="5"><b>Total</b></td><td class="num"><b>${mn(itemsTotalOf(e))}</b></td></tr></tfoot>`)}` : ""}
       ${pays.length ? `<div class="section-mini">Payments</div>${tbl(["Date", "Amount", "How", "Details"], pays.map((p) => `<tr><td class="nowrap">${p.date ? esc(fmtDay(p.date)) : ""}</td><td class="num">${mn(p.amount)}</td><td>${esc(p.method || "")}</td><td>${esc(p.details || "")}</td></tr>`).join(""))}` : ""}
       ${c ? `<div class="section-mini">Costing and income</div><div class="lv-grid">${COSTING_FIELDS.map(([k, l]) => row(l, mn(c[k]))).join("")}${row("Interest months", c.months != null ? esc(String(c.months)) : "")}${costingIncome(c) != null ? row("Income", `<b>${mn(costingIncome(c))}</b> (${esc(pctOf(costingIncome(c), c.net))} of net)`) + row("Income + royalty + interest", `${mn(costingPlus(c))} (${esc(pctOf(costingPlus(c), c.net))} of net)`) : ""}</div>` : ""}
     </div>
@@ -3336,12 +3423,13 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
         <label class="field"><span>City <span class="opt">(optional)</span></span><input class="input" name="city" list="dl-city" value="${v("city")}" maxlength="120"></label>
         <label class="field"><span>Contact number <span class="opt">(optional)</span></span><input class="input" name="contact_number" value="${v("contact_number")}" maxlength="60" inputmode="tel"></label>
         <label class="field"><span>Reference / PO / OR / invoice no. <span class="opt">(optional)</span></span><input class="input" name="reference_no" value="${v("reference_no")}" maxlength="120"></label>
-        <label class="field"><span>Item no. <span class="opt">(optional)</span></span><input class="input" name="item_no" value="${v("item_no")}" maxlength="40" placeholder="e.g. 1"></label>
+        <label class="field single-item"><span>Item no. <span class="opt">(optional)</span></span><input class="input" name="item_no" value="${v("item_no")}" maxlength="40" placeholder="e.g. 1"></label>
         <label class="field span2"><span>Item &amp; description <span class="opt">(optional)</span></span><input class="input" name="description" value="${v("description")}" maxlength="500" placeholder="e.g. Bike racks, customized, 10 slots"></label>
-        <label class="field"><span>Quantity <span class="opt">(optional)</span></span><input class="input" name="quantity" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.quantity)}" placeholder="e.g. 150"></label>
-        <label class="field"><span>Unit <span class="opt">(optional)</span></span><input class="input" name="unit" list="dl-unit" value="${v("unit")}" maxlength="40" placeholder="e.g. unit, pcs, set, box, ream"></label>
-        <label class="field"><span>Unit price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="unit_price" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.unit_price)}" placeholder="Price for one unit"></label>
-        <div class="field small muted" style="align-self:end">Fill in quantity and unit price and the amount is worked out for you. You can still type your own amount.</div>
+        <label class="field single-item"><span>Quantity <span class="opt">(optional)</span></span><input class="input" name="quantity" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.quantity)}" placeholder="e.g. 150"></label>
+        <label class="field single-item"><span>Unit <span class="opt">(optional)</span></span><input class="input" name="unit" list="dl-unit" value="${v("unit")}" maxlength="40" placeholder="e.g. unit, pcs, set, box, ream"></label>
+        <label class="field single-item"><span>Unit price (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="unit_price" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.unit_price)}" placeholder="Price for one unit"></label>
+        <div class="field small muted single-item" style="align-self:end">Fill in quantity and unit price and the amount is worked out for you. You can still type your own amount.</div>
+        <div class="span2 items-only" id="it-mount">${itemsHtml(e)}</div>
         <datalist id="dl-unit">${[...new Set(["unit", "pcs", "set", "lot", "box", "pack", "ream", "roll", "pair", "kg", "meter", "liter", "gallon", "bottle", "can", "bag", "dozen", ...state.logbook.map((x) => x.unit).filter(Boolean)])].map((u) => `<option value="${esc(u)}">`).join("")}</datalist>
         <label class="field"><span>Amount (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount)}" placeholder="Total of this entry"></label>
         <label class="field"><span>Amount paid so far (${esc(CURRENCY)}) <span class="opt">(optional)</span></span><input class="input" name="amount_paid" type="text" inputmode="decimal" autocomplete="off" data-money value="${moneyInputValue(e.amount_paid)}" placeholder="For invoices, POs and bills"></label>
@@ -3396,6 +3484,12 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
   };
   applyExpMode();
   form.entry_type.addEventListener("change", applyExpMode);
+  // Collections list their items in a table; the total is the Amount.
+  const itBox = $("#it-mount", m.el);
+  const applyItems = () => { form.classList.toggle("has-items", ITEM_TYPES.includes(form.entry_type.value)); itemsCtl?.show(); };
+  form.classList.toggle("has-items", ITEM_TYPES.includes(form.entry_type.value));
+  const itemsCtl = bindItems(itBox, form);
+  form.entry_type.addEventListener("change", applyItems);
   form.addEventListener("click", (ev) => { const b = ev.target.closest("[data-exp-mode]"); if (b) { expMode = b.dataset.expMode; applyExpMode(); } });
   // Quantity × unit price fills in the amount, unless the person typed their own.
   const num = (el) => { const t = el.value.replace(/,/g, "").trim(); return t === "" ? null : +t; };
@@ -3476,6 +3570,14 @@ function openLogbookForm(entry = null, copyFrom = null, prefill = null) {
     rec.item_no = String(fd.get("item_no") || "").trim();
     rec.project = String(fd.get("project") || "").trim();
     const useSheet = form.classList.contains("is-expense");
+    if (form.classList.contains("has-items")) {
+      const items = itemsCtl.read();
+      if (items.some((x) => [x.quantity, x.unit_price, x.amount].some((n) => n != null && !(Number.isFinite(n) && n >= 0)))) return toast("Item quantities and prices must be numbers, like 150 or 1,250.50", "error");
+      rec.items = items.length ? items : null;
+      rec.items_total = items.length ? itemsCtl.typedTotal() : null;
+      if (items.length) rec.amount = rec.items_total != null ? rec.items_total : itemsSum(items);
+      if (items.length) Object.assign(rec, { quantity: null, unit_price: null, unit: "", item_no: "" });
+    } else if (itemsOf(e).length) { rec.items = null; rec.items_total = null; }
     if (useSheet) {
       const sheet = expMount._expRead();
       const t = expTotals(sheet);
@@ -3550,8 +3652,8 @@ async function onLogbookAction(ev) {
 }
 
 function logbookCsv(list) {
-  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", "Project", "Payments", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income", "Income + royalty + interest"],
-    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, e.project || "", paymentsOf(e).map((p) => [p.date, p.method, p.details, money(p.amount)].filter(Boolean).join(" ")).join("; "), ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? "", costingPlus(e.costing) ?? ""])];
+  return [["Date", "Month", "Type", "Agency / customer", "School", "Supplier", "City", "Contact number", "Reference", "PhilGEPS ref", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount", "Paid", "Tax withheld", "Balance", "Due date", "ABC", "Bid price", "Bid security", "Pre-bid", "Submission deadline", "Bid opening", "Status", "Notes", "Added by", "Project", "Payments", "Items", ...COSTING_FIELDS.map(([, l]) => l), "Interest months", "Income", "Income + royalty + interest"],
+    list.map((e) => [e.entry_date, monthLabel(monthKeyOf(e.period_month)), e.entry_type, e.agency, e.school, e.supplier, e.city, e.contact_number, e.reference_no, e.philgeps_ref, e.item_no || "", e.description, e.quantity ?? "", e.unit || "", e.unit_price ?? "", e.amount ?? "", e.amount_paid ?? "", e.amount_withheld ?? "", balanceOf(e) || "", e.due_date || "", e.abc ?? "", e.bid_price ?? "", e.bid_security ?? "", fmtDateTime(e.prebid_at), fmtDateTime(e.deadline_at), fmtDateTime(e.opening_at), e.status, e.notes, e.created_by_name, e.project || "", paymentsOf(e).map((p) => [p.date, p.method, p.details, money(p.amount)].filter(Boolean).join(" ")).join("; "), itemsOf(e).map((x) => [x.item_no && `#${x.item_no}`, x.quantity != null && moneyInputValue(x.quantity), x.unit, x.description, x.unit_price != null && `@ ${money(x.unit_price)}`, x.amount != null && `= ${money(x.amount)}`].filter(Boolean).join(" ")).join("; "), ...COSTING_FIELDS.map(([k]) => e.costing?.[k] ?? ""), e.costing?.months ?? "", costingIncome(e.costing) ?? "", costingPlus(e.costing) ?? ""])];
 }
 
 function exportLogbookCsv() {
@@ -3577,6 +3679,17 @@ async function downloadLogbookXlsx(list, name) {
     ws["!autofilter"] = { ref: ws["!ref"] };
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Logbook");
+    // A second tab lists the items of entries that have them (Collections).
+    const withItems = list.filter((e) => itemsOf(e).length);
+    if (withItems.length) {
+      const ih = ["Date", "Agency / customer", "Reference", "Item no.", "Description", "Quantity", "Unit", "Unit price", "Amount"];
+      const ir = withItems.flatMap((e) => [...itemsOf(e).map((x) => [e.entry_date, e.agency || "", e.reference_no || "", x.item_no || "", x.description || "", x.quantity ?? "", x.unit || "", x.unit_price ?? "", x.amount ?? ""]),
+        [e.entry_date, e.agency || "", e.reference_no || "", "", "Total", "", "", "", itemsTotalOf(e)]]);
+      const iws = XLSX.utils.aoa_to_sheet([ih, ...ir]);
+      for (let R = 1; R <= ir.length; R++) for (const C of [7, 8]) { const c = iws[XLSX.utils.encode_cell({ r: R, c: C })]; if (c && typeof c.v === "number") c.z = "#,##0.00"; }
+      iws["!cols"] = ih.map((h) => ({ wch: h === "Description" ? 40 : 14 }));
+      XLSX.utils.book_append_sheet(wb, iws, "Items");
+    }
     XLSX.writeFile(wb, `${name}-${localDay(new Date().toISOString())}.xlsx`.replace(/[\\/:*?"<>|]+/g, "-"));
   } catch (err) {
     console.warn("Excel download failed, using CSV:", err);
@@ -4042,7 +4155,7 @@ const GUIDE = [
       <li>Fill in what you know. Anything marked <span class="opt">(optional)</span> can stay empty. Agency and school names you've used before pop up as you type, with their city and number.</li>
       <li>Press <b>Add entry</b>.</li>
     </ol>
-    <p class="tip"><b>On each row:</b> click the <b>status</b> (Open, Pending, Awarded, Paid…) to change it straight away. ${icon("check")} marks it fully paid, ${icon("edit")} edits it, and ${icon("more")} has <b>Download</b>, <b>Duplicate as new entry</b> and <b>Delete</b>.</p>
+    <p class="tip"><b>On each row:</b> click the <b>status</b> (Open, Pending, Awarded, Paid…) to change it straight away. ${icon("check")} marks it fully paid, ${icon("eye")} <b>View</b> opens the whole entry to read (with Download Excel and Edit at the bottom), ${icon("edit")} edits it, and ${icon("more")} has <b>Download</b>, <b>Duplicate as new entry</b> and <b>Delete</b>.</p>
     <ul class="plain">
       <li><b>Too many columns?</b> Press <b>Columns</b> and untick the ones you don't need. Your choice is saved for your login.</li>
       <li><b>Several entries at once:</b> tick the boxes on the left, then Change status, Download Excel or Delete.</li>
@@ -4053,6 +4166,7 @@ const GUIDE = [
     <ul class="plain">
       <li><b>Project:</b> groups entries of one job (for example "LGU Malolos Christmas Pack"). Pick it in the <b>Project</b> filter to see the job's total, paid and still to pay.</li>
       <li><b>Item no., Quantity, Unit, Unit price:</b> quantity × unit price fills in the Amount for you (you can still type your own).</li>
+      <li><b>Several items:</b> choose Type <b>Collection</b>, <b>Quotation</b>, <b>Purchase Order</b>, <b>Delivery</b> or <b>Invoice</b> and an <b>Items</b> table appears: one row per item (item no., description, quantity, unit, unit price, amount). Each amount is quantity × unit price, and the <b>Total</b> becomes the entry's Amount. Arrow keys and Enter move between boxes like Excel, and Enter on the last row adds a row. You can type over any amount or the Total; press <b>Auto</b> to go back to the worked-out total. Download Excel puts the items on an "Items" tab.</li>
       <li><b>Payments:</b> list each payment (Initial, Final, cheques) with its date, cash or cheque, and details. Together they make "Amount paid so far".</li>
       <li><b>Costing and income:</b> see "Work out costing and income" below.</li>
     </ul>` },
@@ -4250,7 +4364,7 @@ const BOT_KEYS = {
   upload: "upload send add submit put attach", version: "rename name change wrong long tidy replace fix update correct new version",
   status: "status mean approved submitted reviewed needs changes", arrange: "sort order drag move reorder arrange",
   subfolders: "subfolder inside folder province school new folder extra add folder", find: "find search look locate where",
-  review: "check approve review download delete remove open preview trash restore many several tick select bulk", logbook: "record add entry logbook new edit columns column hide show status duplicate tick several quantity qty unit price item costing canvas capital royalty resibo sop income interest net tax project team expenses payment payments initial final cheque check cash",
+  review: "check approve review download delete remove open preview trash restore many several tick select bulk", logbook: "record add entry logbook new edit columns column hide show status duplicate view eye read items item list multiple several collection collections quotation purchase order delivery invoice tick several quantity qty unit price item costing canvas capital royalty resibo sop income interest net tax project team expenses payment payments initial final cheque check cash",
   import: "import excel xlsx csv tab tabs sheet read automatic fill drop", bids: "bid philgeps notice deadline closing opening",
   money: "owe paid balance invoice collect receivable unpaid payment", directory: "directory contact agency school supplier customer phonebook",
   permits: "permit certificate expire expiry license mayor reminder", employees: "login account username password reset create user bookkeeper employee approve disable",
