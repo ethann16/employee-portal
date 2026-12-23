@@ -1065,3 +1065,17 @@ details.costing[open] > summary, details.payments-box[open] > summary { margin-b
 .ov-reset { font-size: 13px; white-space: nowrap; }
 .exp-out .ov-wrap { max-width: 320px; }
 .exp-out .ov-input { font-size: 17px; }
+/* Type a new file: sheet and note */
+.type-new { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.ns-wrap { overflow: auto; max-height: 58vh; border: 1px solid var(--border); border-radius: 8px; }
+.ns-grid { border-collapse: collapse; min-width: 100%; }
+.ns-grid th { background: #f1f4f7; color: var(--muted); font-weight: 600; font-size: 13px; padding: 4px 8px; border: 1px solid var(--border); position: sticky; top: 0; z-index: 1; }
+.ns-grid tbody th { position: sticky; left: 0; width: 40px; }
+.ns-grid td { border: 1px solid var(--border); padding: 0; min-width: 130px; }
+.ns-cell { width: 100%; border: 0; padding: 7px 8px; font: inherit; background: transparent; }
+.ns-cell:focus { outline: 2px solid var(--brand); outline-offset: -2px; background: #fff; }
+.ns-head .ns-cell { font-weight: 650; background: #fafbf7; }
+.ns-grid tfoot td { padding: 7px 8px; font-weight: 650; background: #f7faf8; }
+.ns-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.nn-text { min-height: 280px; font-size: 15px; line-height: 1.5; }
+.ns-grid thead th:first-child { position: sticky; left: 0; z-index: 2; }

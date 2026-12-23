@@ -1530,6 +1530,9 @@ function renderMyFilesPanel(body) {
           <p>Then choose the month and folder for each file before sending.</p>
         </div>
         <input type="file" id="picker" multiple hidden accept="${ALLOWED_EXT.map((e) => "." + e).join(",")}">
+        <div class="type-new"><span>No file yet? Type one here:</span>
+          <button type="button" class="btn" id="new-sheet">${icon("sheet")} New sheet (Excel)</button>
+          <button type="button" class="btn" id="new-note">${icon("file")} New note (text)</button></div>
         <div id="queue"></div>
       </div>
     </section>
@@ -1546,6 +1549,8 @@ function renderMyFilesPanel(body) {
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addToQueue([...e.dataTransfer.files]); });
   picker.addEventListener("change", () => { addToQueue([...picker.files]); picker.value = ""; });
+  $("#new-sheet").addEventListener("click", openNewSheet);
+  $("#new-note").addEventListener("click", openNewNote);
   $("#my-month").addEventListener("change", (e) => { state.myMonth = e.target.value; updateEmployeeFiles(); });
   $("#my-all").addEventListener("click", () => { state.myMonth = ""; $("#my-month").value = ""; updateEmployeeFiles(); });
   $("#my-table").addEventListener("click", onDocAction);
@@ -1558,6 +1563,108 @@ function updateEmployee() {
   renderEmployeeTabs();
   if (state.empTab === "home") return updateHome();
   if (state.empTab === "logbook") updateLogbook(); else if (state.empTab === "directory") updateDirectory(); else if (state.empTab === "permits") updatePermits(); else if (state.empTab === "months") updateMonths(); else if (state.empTab !== "guide") updateEmployeeFiles();
+}
+
+// ---------------------------------------------------------------------
+// Type a new file in the portal: a sheet (rows and columns, saved as
+// Excel) or a note (plain text). It joins the upload list like any file,
+// so the person picks the month and folder and presses Send as usual.
+// ---------------------------------------------------------------------
+const colName = (i) => { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+function openNewSheet() {
+  let cols = 6, rows = 12;
+  const m = openModal(`
+    <div class="modal-head">${icon("sheet")}<h2>New sheet</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body stack">
+      <label class="field"><span>File name</span><input class="input" id="ns-title" maxlength="150" placeholder="e.g. Delivery list December"></label>
+      <div class="small muted">Type like in Excel. The first row is for column names. Use the arrow keys or Enter to move between boxes. Numbers like 1,250 are added up in the Total row.</div>
+      <div class="ns-wrap"><table class="ns-grid" id="ns-grid"></table></div>
+      <div class="ns-tools">
+        <button type="button" class="btn sm" id="ns-row">${icon("plus")} Add a row</button>
+        <button type="button" class="btn sm" id="ns-col">${icon("plus")} Add a column</button>
+        <label class="check"><input type="checkbox" id="ns-total" checked> Show a Total row</label>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ns-save">${icon("upload")} Add to my upload list</button></div>`, "wide-form");
+  const grid = $("#ns-grid", m.el);
+  const data = () => [...grid.querySelectorAll("tbody tr")].map((tr) => [...tr.querySelectorAll("input")].map((i) => i.value));
+  const numOf = (v) => { const t = String(v).replace(/[,₱\s]/g, ""); return t !== "" && /^-?\d*\.?\d+$/.test(t) ? +t : null; };
+  const draw = (keep = data()) => {
+    grid.innerHTML = `<thead><tr><th></th>${Array.from({ length: cols }, (_, c) => `<th>${colName(c)}</th>`).join("")}</tr></thead>
+      <tbody>${Array.from({ length: rows }, (_, r) => `<tr class="${r === 0 ? "ns-head" : ""}"><th>${r + 1}</th>${Array.from({ length: cols }, (_, c) => `<td><input class="ns-cell" value="${esc(keep[r]?.[c] ?? "")}" aria-label="${colName(c)}${r + 1}"></td>`).join("")}</tr>`).join("")}</tbody>
+      <tfoot id="ns-foot"></tfoot>`;
+    totals();
+  };
+  const totals = () => {
+    const foot = $("#ns-foot", m.el);
+    if (!$("#ns-total", m.el).checked) { foot.innerHTML = ""; return; }
+    const d = data().slice(1);
+    foot.innerHTML = `<tr><th>Total</th>${Array.from({ length: cols }, (_, c) => { const nums = d.map((r) => numOf(r[c])).filter((x) => x != null); return `<td>${nums.length ? esc(moneyInputValue(Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100)) : ""}</td>`; }).join("")}</tr>`;
+  };
+  draw([]);
+  grid.addEventListener("input", totals);
+  $("#ns-total", m.el).addEventListener("change", totals);
+  $("#ns-row", m.el).addEventListener("click", () => { rows++; draw(); grid.querySelector("tbody tr:last-child input").focus(); });
+  $("#ns-col", m.el).addEventListener("click", () => { cols++; draw(); grid.querySelector(`tbody tr:first-child td:nth-child(${cols + 1}) input`).focus(); });
+  // Arrow keys and Enter, like Excel.
+  grid.addEventListener("keydown", (ev) => {
+    const el = ev.target;
+    if (!el.classList.contains("ns-cell") || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const td = el.parentElement, tr = td.parentElement, c = [...tr.children].indexOf(td);
+    let target = null;
+    if (ev.key === "ArrowDown" || ev.key === "Enter") {
+      if (!tr.nextElementSibling && ev.key === "Enter") { rows++; const keepC = c; draw(); target = grid.querySelector(`tbody tr:last-child`).children[keepC]?.querySelector("input"); }
+      else target = tr.nextElementSibling?.children[c]?.querySelector("input");
+    } else if (ev.key === "ArrowUp") target = tr.previousElementSibling?.children[c]?.querySelector("input");
+    else if (ev.key === "ArrowRight" && el.selectionStart === el.value.length && el.selectionEnd === el.value.length) target = td.nextElementSibling?.querySelector("input");
+    else if (ev.key === "ArrowLeft" && el.selectionStart === 0 && el.selectionEnd === 0) target = td.previousElementSibling?.querySelector("input");
+    else return;
+    ev.preventDefault();
+    if (target) { target.focus(); target.select(); }
+  });
+  $("#ns-title", m.el).focus();
+  $("#ns-save", m.el).addEventListener("click", async () => {
+    const title = $("#ns-title", m.el).value.trim();
+    if (!title) { toast("Give the sheet a file name first", "error"); return $("#ns-title", m.el).focus(); }
+    let d = data();
+    while (d.length && d[d.length - 1].every((v) => !v.trim())) d.pop();
+    let width = 0; d.forEach((r) => r.forEach((v, i) => { if (v.trim()) width = Math.max(width, i + 1); }));
+    if (!d.length || !width) return toast("The sheet is empty. Type something first.", "error");
+    d = d.map((r) => r.slice(0, width));
+    const aoa = d.map((r, ri) => r.map((v) => (ri > 0 && numOf(v) != null ? numOf(v) : v)));
+    if ($("#ns-total", m.el).checked && d.length > 1) aoa.push(Array.from({ length: width }, (_, c) => { const nums = d.slice(1).map((r) => numOf(r[c])).filter((x) => x != null); return c === 0 && !nums.length ? "Total" : nums.length ? Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100 : ""; }));
+    const XLSX = await import(SHEETJS_URL);
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    for (const k of Object.keys(ws)) if (k[0] !== "!" && typeof ws[k].v === "number" && !Number.isInteger(ws[k].v)) ws[k].z = "#,##0.00"; else if (k[0] !== "!" && typeof ws[k].v === "number" && Math.abs(ws[k].v) >= 1000) ws[k].z = "#,##0";
+    ws["!cols"] = Array.from({ length: width }, (_, c) => ({ wch: Math.min(50, Math.max(10, ...d.map((r) => String(r[c] || "").length + 2))) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+    const name = `${title.replace(/[\\/:*?"<>|]+/g, "-")}.xlsx`;
+    m.close();
+    addToQueue([new File([buf], name, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })]);
+    $("#queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    toast("Added to your upload list. Choose the month and folder, then press Send.", "success");
+  });
+}
+function openNewNote() {
+  const m = openModal(`
+    <div class="modal-head">${icon("file")}<h2>New note</h2><button class="icon-btn" data-close aria-label="Close">${icon("x")}</button></div>
+    <div class="modal-body stack">
+      <label class="field"><span>File name</span><input class="input" id="nn-title" maxlength="150" placeholder="e.g. Meeting notes Dec 23"></label>
+      <label class="field"><span>Text</span><textarea class="input nn-text" id="nn-text" rows="14" placeholder="Type here…"></textarea></label>
+    </div>
+    <div class="modal-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="nn-save">${icon("upload")} Add to my upload list</button></div>`, "medium");
+  $("#nn-title", m.el).focus();
+  $("#nn-save", m.el).addEventListener("click", () => {
+    const title = $("#nn-title", m.el).value.trim(), text = $("#nn-text", m.el).value;
+    if (!title) { toast("Give the note a file name first", "error"); return $("#nn-title", m.el).focus(); }
+    if (!text.trim()) return toast("The note is empty. Type something first.", "error");
+    m.close();
+    addToQueue([new File([text.replace(/\n/g, "\r\n")], `${title.replace(/[\\/:*?"<>|]+/g, "-")}.txt`, { type: "text/plain" })]);
+    $("#queue")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    toast("Added to your upload list. Choose the month and folder, then press Send.", "success");
+  });
 }
 
 function addToQueue(files, targetDocId = "") {
