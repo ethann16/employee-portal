@@ -2915,8 +2915,12 @@ function expTotals(s) {
     balance: sum(rows.filter((x) => !x.paid), "final"),
     sop: r2(sop.amount), sopPaid: r2(sop.paid), other: sum(cheques, "amount"),
   };
-  t.sopBalance = r2(t.sop - t.sopPaid);
-  t.budgetOut = r2(t.initial + t.finalPaid + t.sopPaid + t.other);
+  // Numbers the person typed over (s.overrides) replace the worked-out ones.
+  const ov = s?.overrides || {};
+  for (const k of ["total", "initial", "final", "balance", "other"]) if (ov[k] != null) t[k] = r2(ov[k]);
+  if (ov.final != null || ov.balance != null) t.finalPaid = r2(t.final - t.balance);
+  t.sopBalance = ov.sopBalance != null ? r2(ov.sopBalance) : r2(t.sop - t.sopPaid);
+  t.budgetOut = ov.budgetOut != null ? r2(ov.budgetOut) : r2(t.initial + t.finalPaid + t.sopPaid + t.other);
   t.owed = r2(t.balance + Math.max(0, t.sopBalance));
   return t;
 }
@@ -2942,7 +2946,7 @@ function expSheetHtml(s) {
     </tr>`;
   return `<div class="exp-sheet">
     <div class="exp-tools">
-      <div class="small muted">Laid out like your expense sheet. Totals, balance and total budget out are worked out for you.</div>
+      <div class="small muted">Laid out like your expense sheet. Totals, balances and total budget out are worked out for you. You can type over any of them; press <b>Auto</b> to go back to the worked-out number.</div>
       <button type="button" class="btn sm" id="exp-from-file">${icon("upload")} Fill from Excel file</button>
       <input type="file" id="exp-file" hidden accept=".xlsx,.xls,.xlsm,.csv">
     </div>
@@ -2950,26 +2954,26 @@ function expSheetHtml(s) {
     <div class="exp-table-wrap"><table class="exp-table" id="exp-rows">
       <thead><tr><th>Company</th><th>Product</th><th>Unit price</th><th>Quantity</th><th>Total</th><th>Initial</th><th>Final</th><th>Paid?</th><th></th></tr></thead>
       <tbody>${(s.rows?.length ? s.rows : [{}]).map(row).join("")}</tbody>
-      <tfoot><tr><td colspan="4" data-label=""><b>Totals</b></td><td id="exp-t-total" data-label="Total"></td><td id="exp-t-initial" data-label="Initial"></td><td id="exp-t-final" data-label="Final"></td><td colspan="2" data-label=""></td></tr></tfoot>
+      <tfoot><tr><td colspan="4" data-label=""><b>Totals</b></td><td data-label="Total"><span class="ov-wrap"><input class="input ov-input" data-ov="total" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Total" value="${moneyInputValue(s.overrides?.total)}" data-typed="${s.overrides?.total != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="total" title="Go back to the worked-out number" hidden>Auto</button></span></td><td data-label="Initial"><span class="ov-wrap"><input class="input ov-input" data-ov="initial" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Initial total" value="${moneyInputValue(s.overrides?.initial)}" data-typed="${s.overrides?.initial != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="initial" title="Go back to the worked-out number" hidden>Auto</button></span></td><td data-label="Final"><span class="ov-wrap"><input class="input ov-input" data-ov="final" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Final total" value="${moneyInputValue(s.overrides?.final)}" data-typed="${s.overrides?.final != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="final" title="Go back to the worked-out number" hidden>Auto</button></span></td><td colspan="2" data-label=""></td></tr></tfoot>
     </table></div>
     <button type="button" class="btn sm" id="exp-add-row">${icon("plus")} Add a row</button>
     <div class="exp-boxes">
-      <div class="exp-box"><div class="muted">Balance</div><b id="exp-balance"></b><div class="small muted">Final payments not yet paid</div></div>
+      <div class="exp-box"><div class="muted">Balance</div><span class="ov-wrap"><input class="input ov-input" data-ov="balance" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Balance" value="${moneyInputValue(s.overrides?.balance)}" data-typed="${s.overrides?.balance != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="balance" title="Go back to the worked-out number" hidden>Auto</button></span><div class="small muted">Final payments not yet paid</div></div>
       <div class="exp-box">
         <div class="muted">SOP</div>
         <label class="field"><span>SOP</span>${mi('id="exp-sop"', s.sop?.amount)}</label>
         <label class="field"><span>Paid</span>${mi('id="exp-sop-paid"', s.sop?.paid)}</label>
-        <div>Balance: <b id="exp-sop-bal"></b></div>
+        <label class="field"><span>Balance</span><span class="ov-wrap"><input class="input ov-input" data-ov="sopBalance" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="SOP balance" value="${moneyInputValue(s.overrides?.sopBalance)}" data-typed="${s.overrides?.sopBalance != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="sopBalance" title="Go back to the worked-out number" hidden>Auto</button></span></label>
       </div>
     </div>
     <div class="section-mini">Issued cheques / payments (other expenses)</div>
     <div class="exp-table-wrap"><table class="exp-table" id="exp-cheques">
       <thead><tr><th>Date</th><th>Issued cheque / payment</th><th>Details</th><th></th></tr></thead>
       <tbody>${(s.cheques || []).map(cheque).join("")}</tbody>
-      <tfoot><tr><td data-label=""><b>Other expenses</b></td><td id="exp-t-other" data-label=""></td><td colspan="2" data-label=""></td></tr></tfoot>
+      <tfoot><tr><td data-label=""><b>Other expenses</b></td><td data-label=""><span class="ov-wrap"><input class="input ov-input" data-ov="other" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Other expenses" value="${moneyInputValue(s.overrides?.other)}" data-typed="${s.overrides?.other != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="other" title="Go back to the worked-out number" hidden>Auto</button></span></td><td colspan="2" data-label=""></td></tr></tfoot>
     </table></div>
     <button type="button" class="btn sm" id="exp-add-cheque">${icon("plus")} Add a cheque or payment</button>
-    <div class="exp-out">Total budget out: <b id="exp-out"></b><div class="small muted">Initial payments + final payments marked paid + SOP paid + other expenses</div></div>
+    <div class="exp-out"><label class="field"><span>Total budget out</span><span class="ov-wrap"><input class="input ov-input" data-ov="budgetOut" type="text" inputmode="decimal" autocomplete="off" data-money aria-label="Total budget out" value="${moneyInputValue(s.overrides?.budgetOut)}" data-typed="${s.overrides?.budgetOut != null ? "1" : ""}"><button type="button" class="link-btn ov-reset" data-ov-reset="budgetOut" title="Go back to the worked-out number" hidden>Auto</button></span></label><div class="small muted">Initial payments + final payments marked paid + SOP paid + other expenses</div></div>
   </div>`;
 }
 // Wires up the sheet inside the logbook form. Returns read() for saving.
@@ -2981,14 +2985,19 @@ function bindExpSheet(root) {
       return { company: g("company").value.trim(), product: g("product").value.trim(), unit_price: num(g("unit_price")), quantity: num(g("quantity")), total: num(g("total")), initial: num(g("initial")), final: num(g("final")), paid: g("paid").checked };
     }).filter((x) => x.company || x.product || x.total != null || x.initial != null || x.final != null),
     sop: { amount: num($("#exp-sop", root)), paid: num($("#exp-sop-paid", root)) },
+    overrides: Object.fromEntries([...root.querySelectorAll("[data-ov]")].filter((i) => i.dataset.typed === "1" && num(i) != null).map((i) => [i.dataset.ov, num(i)])),
     cheques: [...root.querySelectorAll(".exp-cheque")].map((tr) => ({ date: tr.querySelector('[data-c="date"]').value || null, amount: num(tr.querySelector('[data-c="amount"]')), details: tr.querySelector('[data-c="details"]').value.trim() }))
       .filter((c) => c.amount != null || c.details || c.date),
   });
   const show = () => {
     const t = expTotals(read());
-    const set = (id, v) => { $(id, root).textContent = money(v); };
-    set("#exp-t-total", t.total); set("#exp-t-initial", t.initial); set("#exp-t-final", t.final);
-    set("#exp-balance", t.balance); set("#exp-sop-bal", t.sopBalance); set("#exp-t-other", t.other); set("#exp-out", t.budgetOut);
+    root.querySelectorAll("[data-ov]").forEach((i) => {
+      const typed = i.dataset.typed === "1";
+      i.classList.toggle("typed", typed);
+      i.title = typed ? "You typed this number. Press Auto to go back to the worked-out number." : "Worked out for you. Type to change it.";
+      i.parentElement.querySelector("[data-ov-reset]").hidden = !typed;
+      if (!typed && document.activeElement !== i) i.value = moneyInputValue(t[i.dataset.ov]);
+    });
     root.querySelectorAll(".exp-row").forEach((tr) => tr.querySelector(".exp-final").classList.toggle("is-paid", tr.querySelector('[data-x="paid"]').checked));
   };
   root._expShow = () => show();
@@ -3004,6 +3013,7 @@ function bindExpSheet(root) {
       if (!tot.value || tot.dataset.auto === "1") { tot.value = p != null && q != null ? moneyInputValue(r2(p * q)) : ""; tot.dataset.auto = "1"; }
     }
     if (tr && k === "total") ev.target.dataset.auto = "";
+    if (ev.target.dataset.ov) ev.target.dataset.typed = ev.target.value.trim() ? "1" : "";
     root._expShow();
   });
   root.addEventListener("change", () => root._expShow());
@@ -3026,6 +3036,8 @@ function bindExpSheet(root) {
   root.addEventListener("click", (ev) => {
     const d = ev.target.closest("[data-exp-del]");
     if (d) { d.closest("tr").remove(); root._expShow(); }
+    const rs = ev.target.closest("[data-ov-reset]");
+    if (rs) { const i = root.querySelector(`[data-ov="${rs.dataset.ovReset}"]`); i.dataset.typed = ""; root._expShow(); }
   });
   }
   const fresh = expSheetHtml({ rows: [{}], cheques: [{}] });

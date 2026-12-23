@@ -1057,3 +1057,11 @@ details.costing[open] > summary, details.payments-box[open] > summary { margin-b
   .exp-table tfoot td:first-child { grid-column: 1 / -1; }
   .exp-table tfoot td:empty { display: none; }
 }
+/* Expense sheet: worked-out numbers you can type over */
+.ov-wrap { display: inline-flex; align-items: center; gap: 6px; width: 100%; }
+.ov-input { font-weight: 650; min-width: 0; }
+.ov-input:not(.typed) { background: #f4f7f5; }
+.ov-input.typed { border-color: var(--amber); }
+.ov-reset { font-size: 13px; white-space: nowrap; }
+.exp-out .ov-wrap { max-width: 320px; }
+.exp-out .ov-input { font-size: 17px; }
